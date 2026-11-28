@@ -274,7 +274,7 @@ DEFAULT_STATE_PROMPT = """<area_prompt>
 <devices_prompt>
 {% for device in device_list %}
 - {{ device.to_prompt_dict({
-    'id': 'name', 'friendly_name': 'friendly_name', 'aliases': 'aliases',
+    'id': 'entity_id', 'friendly_name': 'friendly_name', 'aliases': 'aliases',
     'domain': 'domain', 'device_class': 'device_class',
     'floor_name': 'floor', 'area_name': 'area', 'state': 'state',
     'unit_of_measurement': 'unit_of_measurement'

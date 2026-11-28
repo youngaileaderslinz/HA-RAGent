@@ -34,6 +34,7 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_LLM_API_ID,
     STARTUP_EMBEDDING_RUNNING_FLAG,
     RAGENT_SCHEDULED_ACTION_CANCELLERS,
+    RAGENT_SCHEDULED_ACTIONS,
     RAGENT_MEMORY_LOCKS,
 )
 
@@ -67,12 +68,12 @@ def _create_llm_client(hass: HomeAssistant, llm_backend_type: str, entry: RAGent
     _logger.log_string(logging.DEBUG, f"Creating LLM client of type {llm_backend_type}")
     return llm_backend_to_class(llm_backend_type)(hass, dict(entry.options))
 
-async def _async_cleanup_subentry_collections(entry: RAGentConfigEntry, subentry_id: str, subentry_data: dict[str, Any]) -> None:
+async def _async_cleanup_subentry_collections(backend: ABaseDbBackend, subentry_id: str, subentry_data: dict[str, Any]) -> None:
     collection_names = [f"devices_{subentry_id}", f"tools_{subentry_id}", f"memories_{subentry_id}"]
 
     for collection_name in collection_names:
         _logger.log_string(logging.DEBUG, f"Cleaning up collection {collection_name} for deleted subentry {subentry_id}")
-        await entry.vector_db_backend.async_cleanup_collection(subentry_data, collection_name)
+        await backend.async_cleanup_collection(subentry_data, collection_name)
 
 
 def _cancel_scheduled_actions(hass: HomeAssistant, subentry_ids: Any) -> None:
@@ -83,6 +84,7 @@ def _cancel_scheduled_actions(hass: HomeAssistant, subentry_ids: Any) -> None:
         if not subentry_data:
             continue
         cancellers = subentry_data.pop(RAGENT_SCHEDULED_ACTION_CANCELLERS, set())
+        subentry_data.pop(RAGENT_SCHEDULED_ACTIONS, None)
         for cancel in cancellers:
             cancel()
         if not subentry_data:
@@ -103,7 +105,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: RAGentConfigEntry) 
         for subentry_id in removed_subentry_ids:
             memory_locks.pop(subentry_id, None)
             subentry_data = removed_data.get(subentry_id, {})
-            await _async_cleanup_subentry_collections(entry, subentry_id, subentry_data)
+            await _async_cleanup_subentry_collections(entry.vector_db_backend, subentry_id, subentry_data)
 
     subentry_ids_by_entry[entry.entry_id] = current_subentry_ids
     subentry_data_by_entry[entry.entry_id] = {
@@ -247,6 +249,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: RAGentConfigEntry) -> b
             return False
         forwarded_platforms.discard(entry.entry_id)
 
+    _cancel_scheduled_actions(hass, entry.subentries)
     await entry.vector_db_backend.async_close()
     await entry.embedder_backend.async_close()
     await entry.llm_backend.async_close()
@@ -256,4 +259,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: RAGentConfigEntry) -> b
     return True
 
 async def async_remove_entry(hass: HomeAssistant, entry: RAGentConfigEntry) -> None:
-    await entry.vector_db_backend.async_cleanup_database()
+    backend = getattr(entry, "vector_db_backend", None)
+    if backend is None:
+        backend = _create_vector_db_client(
+            hass, get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, entry.data), entry,
+        )
+    try:
+        for subentry_id, subentry in entry.subentries.items():
+            await _async_cleanup_subentry_collections(backend, subentry_id, dict(subentry.data))
+    finally:
+        if backend is not getattr(entry, "vector_db_backend", None):
+            await backend.async_close()

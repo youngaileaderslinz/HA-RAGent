@@ -10,8 +10,8 @@ class RAGentTranslations:
     _supported_languages: tuple[str, ...] = ()
 
     def __init__(self, language: str = "en") -> None:
-            self.language = language.split("-")[0].lower()
-            self._data = self._cache.get(self.language, {"Prompts": {}, "Error messages": {}, "Tools": {}})
+        self.language = language.split("-")[0].lower()
+        self._data = self._cache.get(self.language) or self._cache.get("en", {})
 
     @classmethod
     def supported_languages(cls) -> list[str]:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from contextlib import aclosing
+from dataclasses import replace
 from inspect import signature
 import json
 import logging
@@ -14,6 +16,7 @@ from custom_components.ha_ragent.src.logging.timing_logger import TimingLogger
 from homeassistant.components.conversation import ConversationInput, ConversationResult, ConversationEntity
 from homeassistant.components.conversation.models import AbstractConversationAgent
 from homeassistant.components import conversation
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.const import CONF_LLM_HASS_API
@@ -35,6 +38,7 @@ from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage
 from custom_components.ha_ragent.src.models.embedding.memory import Memory
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
+from custom_components.ha_ragent.src.models.retrieval.turn_context import TurnContext
 
 from custom_components.ha_ragent.src.homeassistant.ragent_entity import RAGentEntity
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
@@ -53,6 +57,7 @@ from custom_components.ha_ragent.src.const import (
     CONF_MAX_TOOLS_TO_EXTRACT,
     CONF_MIN_MEMORIES_TO_EXTRACT,
     CONF_MAX_MEMORIES_TO_EXTRACT,
+    CONF_EMBEDDING_MODEL,
     CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
     CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
     CONF_RULE_PROMPT,
@@ -99,6 +104,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
     def __init__(self, hass: HomeAssistant, entry: RAGentConfigEntry, subentry: ConfigSubentry) -> None:
         super().__init__(hass, entry, subentry)
+        self._history_embeddings: OrderedDict[tuple[str | None, str], list[float]] = OrderedDict()
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to Home Assistant."""
@@ -146,26 +152,52 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         current_vector: list[float] = []
         vectors: dict[str, list[float]] = {}
         if contexts and SourceRetriever.retrieval_method(self.runtime_options) != RETRIEVAL_METHOD_LEXICAL:
-            current_vector = await query_embedding.get() if query_embedding else []
-            embedded = await asyncio.gather(*(
-                self._async_embed_retrieval_text(
-                    HistoryRetriever.build_retrieval_text(
-                        context.to_embedding_text(self.entry.translations),
-                    )
+            if query_embedding is not None:
+                current_vector, vectors = await asyncio.gather(
+                    query_embedding.get(), self._async_embed_history(contexts),
                 )
-                for context in contexts
-            ))
-            vectors = {
-                context.key: vector
-                for context, vector in zip(contexts, embedded)
-                if vector
-            }
+            else:
+                vectors = await self._async_embed_history(contexts)
         selected = HistoryRetriever.select_history_contexts(
             contexts, vectors, current_vector,
             max_age_seconds=remember_time * 60 if remember_time > 0 else float("inf"),
             limit=remember_num if remember_num > 0 else len(contexts),
         )
         return HistoryRetriever.build_continuity_context(selected)
+
+    async def _async_embed_history(self, contexts: list[TurnContext]) -> dict[str, list[float]]:
+        config = dict(self.subentry.data)
+        model = get_setting_value(CONF_EMBEDDING_MODEL, config)
+        keys = {
+            context.key: (
+                model,
+                HistoryRetriever.build_retrieval_text(context.to_embedding_text(self.entry.translations)),
+            )
+            for context in contexts
+        }
+        cache = self._history_embeddings
+        vectors = {}
+        missing = []
+        for key in dict.fromkeys(keys.values()):
+            if key in cache:
+                cache.move_to_end(key)
+                vectors[key] = cache[key]
+            else:
+                missing.append(key)
+        if missing:
+            try:
+                embedded = await self.entry.embedder_backend.async_embed_texts(config, [text for _, text in missing])
+                if len(embedded) != len(missing):
+                    raise ValueError("Embedding backend returned the wrong number of history vectors")
+                for key, vector in zip(missing, embedded):
+                    if vector:
+                        cache[key] = vectors[key] = vector
+                        cache.move_to_end(key)
+                while len(cache) > 128:
+                    cache.popitem(last=False)
+            except Exception as err:
+                _logger.log_string(logging.WARNING, f"Error embedding conversation history: {err}")
+        return {turn_key: vectors[key] for turn_key, key in keys.items() if key in vectors}
 
     async def _async_render_prompts(
         self,
@@ -725,13 +757,16 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
                 device_list = []
                 for device in retrieved_devices:
+                    if not async_should_expose(self.hass, "conversation", device.id):
+                        continue
                     st = self.hass.states.get(device.id)
                     if st is None:
                         continue
 
-                    device.state = st.state
-                    device.attributes = Device.clean_attributes(device.domain, st.attributes)
-                    device_list.append(device)
+                    device_list.append(replace(
+                        device, state=st.state,
+                        attributes=Device.clean_attributes(device.domain, st.attributes),
+                    ))
 
                 candidate_context = self._candidate_context_from_devices(device_list)
                 _logger.log_payload("conversation.prompt_context",

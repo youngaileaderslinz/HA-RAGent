@@ -363,7 +363,7 @@ class HistoryManager:
 
         for turn in turns:
             successful_call_ids: set[str] = set()
-            successful_tool_names: set[str] = set()
+            successful_legacy_tool_names: set[str] = set()
             for message in turn:
                 if isinstance(message, conversation.ToolResultContent) and MessageHelper.tool_result_succeeded(
                     MessageHelper.tool_result_data(message)
@@ -371,9 +371,8 @@ class HistoryManager:
                     call_id = str(getattr(message, "tool_call_id", "") or "")
                     if call_id:
                         successful_call_ids.add(call_id)
-                    tool_name = str(getattr(message, "tool_name", "") or "")
-                    if tool_name:
-                        successful_tool_names.add(tool_name)
+                    elif tool_name := getattr(message, "tool_name", None):
+                        successful_legacy_tool_names.add(tool_name)
             for message in turn:
                 if isinstance(message, conversation.UserContent):
                     prompt_history.append(message)
@@ -382,8 +381,11 @@ class HistoryManager:
                     tool_calls = [
                         tool_call
                         for tool_call in (getattr(message, "tool_calls", None) or [])
-                        if str(getattr(tool_call, "id", "") or "") in successful_call_ids
-                        or str(getattr(tool_call, "tool_name", "") or "") in successful_tool_names
+                        if (
+                            str(tool_call.id) in successful_call_ids
+                            if getattr(tool_call, "id", None)
+                            else getattr(tool_call, "tool_name", None) in successful_legacy_tool_names
+                        )
                     ]
                     if content or tool_calls:
                         prompt_history.append(conversation.AssistantContent(
