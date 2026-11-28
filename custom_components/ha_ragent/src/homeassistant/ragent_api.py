@@ -242,6 +242,7 @@ class RAGentLLMAPI(llm.API):
         super().__init__(hass=hass, id=RAGENT_LLM_API_ID, name=RAGENT_LLM_API_NAME)
 
     async def async_get_api_instance(self, llm_context: llm.LLMContext, *args: Any, **kwargs: Any) -> llm.APIInstance:
+        await RAGentTranslations.async_create(self.hass, llm_context.language or "en")
         assist_api = await llm.async_get_api(self.hass, getattr(llm, "LLM_API_ASSIST", "assist"), llm_context=llm_context)
         return RAGentAugmentedAPIInstance(
             self.hass,

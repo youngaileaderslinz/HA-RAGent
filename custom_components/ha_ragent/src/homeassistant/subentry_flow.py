@@ -25,7 +25,6 @@ from custom_components.ha_ragent.src.const import (
     CONF_STATE_PROMPT,
     CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
     CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
-    DEFAULT_SETTINGS,
     CONF_EXCLUDED_TOOLS,
     CONF_MIN_MEMORIES_TO_EXTRACT,
     CONF_MAX_MEMORIES_TO_EXTRACT,
@@ -107,7 +106,6 @@ class RagentSubentryFlowHandler(ConfigSubentryFlow):
 
         if self._is_new and (CONF_RULE_PROMPT not in self.model_config or CONF_STATE_PROMPT not in self.model_config):
             self.model_config = {
-                **DEFAULT_SETTINGS,
                 **self.model_config,
                 CONF_RULE_PROMPT: RAGent.build_base_prompt_template(
                     entry.translations, get_setting_value(CONF_RULE_PROMPT, self.model_config)

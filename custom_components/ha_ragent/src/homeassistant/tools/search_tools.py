@@ -8,6 +8,7 @@ from typing import Any
 
 import probatio
 
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry, entity_registry, floor_registry, llm
@@ -436,7 +437,9 @@ class RAGentSemanticSearchTool(RAGentTool):
             record = self._results.get(result["detail"].get("id"))
             if not record:
                 return [], []
-            return ([record["data"]], []) if record["type"] == "device" else ([], [record["data"]["name"]])
+            if record["type"] == "device":
+                return ([record["data"]], []) if self._device_is_exposed(record["data"]["name"]) else ([], [])
+            return [], [record["data"]["name"]]
         devices = [self._results[result_id]["data"] for result_id in self.history_candidate_entities(result)]
         return devices, []
 
@@ -454,12 +457,22 @@ class RAGentSemanticSearchTool(RAGentTool):
         return {result_id: record["data"]["name"] for result_id in result_ids
                 if isinstance(result_id, str) and (record := self._results.get(result_id))
                 and record["type"] == "device"
+                and self._device_is_exposed(record["data"]["name"])
                 and result_id == self._result_id("device", record["data"]["name"])}
 
+    def _device_is_exposed(self, entity_id: str) -> bool:
+        return async_should_expose(self.hass, "conversation", entity_id)
+
     def _device_filter(self, filters: SearchFilters, device: Device) -> bool:
-        data = self._device_candidate(device)
-        data["entity_type"] = device.id.partition(".")[0]
-        data["device_type"] = data["device_class"]
+        if not self._device_is_exposed(device.id):
+            return False
+        data = {
+            "area": device.area_name, "floor": device.floor_name, "domain": device.domain,
+            "entity_type": device.id.partition(".")[0], "device_type": device.device_class,
+        }
+        if "state" in filters.values:
+            state = self.hass.states.get(device.id)
+            data["state"] = state.state if state else None
         if "integration" in filters.values:
             entry = entity_registry.async_get(self.hass).async_get(device.id)
             data["integration"] = entry.platform if entry else None
@@ -530,7 +543,7 @@ class RAGentSemanticSearchTool(RAGentTool):
             return {"status": "detail_error", "error": "Unknown, stale or out-of-scope result_id"}
         data = dict(record["data"])
         if record["type"] == "device":
-            state = self.hass.states.get(data["name"])
+            state = self.hass.states.get(data["name"]) if self._device_is_exposed(data["name"]) else None
             if state is None:
                 return {"status": "detail_error", "error": "Device is no longer available"}
             data["state"] = state.state
@@ -607,8 +620,15 @@ class RAGentSemanticSearchTool(RAGentTool):
                         [(normalized(query), capability) for query, capability in pairs])
         if key in self._searches:
             previous = self._searches[key]
-            return {"status": "same_as", "search_id": previous["search_id"],
-                    "result_ids": [result["id"] for result in previous["results"]], **metadata}
+            result_ids = [result["id"] for result in previous["results"]]
+            if all(
+                result_id in self._results and (
+                    self._results[result_id]["type"] != "device"
+                    or self._device_is_exposed(self._results[result_id]["data"]["name"])
+                )
+                for result_id in result_ids
+            ):
+                return {"status": "same_as", "search_id": previous["search_id"], "result_ids": result_ids, **metadata}
         device_batches, tool_batches = [], []
         device_limit = tool_limit = 0
         embedding_cache = {}
@@ -616,28 +636,28 @@ class RAGentSemanticSearchTool(RAGentTool):
         for entry, subentry_id, subentry, min_devices, max_devices, min_tools, max_tools in searchable_entries:
             retriever = ConversationRetriever(self.hass, entry, self.entry_id, subentry_id, subentry)
             device_limit, tool_limit = max_devices, max_tools
+            targets = [candidate for candidate in self._candidate_context
+                       if isinstance(candidate.get("name"), str) and self._device_is_exposed(candidate["name"])]
+            target_filters = {"area", "floor", "state", "integration", "device_type"} & filters.values.keys()
+            if scope == "tools" and target_filters:
+                from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
+                catalog = await SourceRetriever.async_retrieve_catalog(
+                    entry.vector_db_backend, DeviceEmbedding,
+                    {**getattr(entry, "options", {}), **subentry.data}, f"devices_{subentry_id}", failures)
+                if failures:
+                    return {"status": "retrieval_error", "error": failures[0], **metadata}
+                targets = [device for device in catalog if self._device_filter(filters, device)]
             for query, capability in pairs:
-                embedding = self._shared_query_embedding(embedding_cache, entry, subentry, query)
-                devices = list(self._candidate_context)
-                # Tools-only searches with target constraints use the entire
-                # filtered target catalog, without wasting model result slots.
-                target_filters = bool({"area", "floor", "state", "integration", "device_type"} & filters.values.keys())
-                if scope == "tools" and target_filters:
-                    from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
-                    catalog = await SourceRetriever.async_retrieve_catalog(
-                        entry.vector_db_backend, DeviceEmbedding,
-                        {**getattr(entry, "options", {}), **subentry.data}, f"devices_{subentry_id}", failures)
-                    if failures:
-                        return {"status": "retrieval_error", "error": failures[0], **metadata}
-                    devices = [d for d in catalog if self._device_filter(filters, d)]
+                devices = targets
                 if scope == "devices" and max_devices > 0:
                     devices = await retriever.async_retrieve_search_devices(
-                        embedding, query, minimum=min_devices, maximum=max_devices, retrieval_method=mode,
+                        self._shared_query_embedding(embedding_cache, entry, subentry, query),
+                        query, minimum=min_devices, maximum=max_devices, retrieval_method=mode,
                         predicate=(lambda d: self._device_filter(filters, d)) if filters.values else None,
                         failures=failures)
                     if failures:
                         return {"status": "retrieval_error", "error": failures[0], **metadata}
-                    device_batches.append([self._device_candidate(d) for d in devices])
+                    device_batches.append([self._device_candidate(d) for d in devices if self._device_is_exposed(d.id)])
                 if scope == "tools" and max_tools > 0:
                     tool_query = self._tool_search_query(query, devices, capability)
                     tool_embedding = self._shared_query_embedding(embedding_cache, entry, subentry, tool_query)
