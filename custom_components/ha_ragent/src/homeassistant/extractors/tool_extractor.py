@@ -413,11 +413,8 @@ class ToolExtractor:
                 )
 
                 if tool_embeddings:
-                    embedding_len = len(tool_embeddings[0].vector_embedding)
-                    self._entry.vector_db_backend.invalidate_collection_cache(collection_name)
-                    await self._entry.vector_db_backend.async_reset_collection(dict(subentry.data), collection_name, embedding_len)
                     _logger.log_string(logging.DEBUG, f"Saving {len(tool_embeddings)} tool embeddings to collection {collection_name}.")
-                    await self._entry.vector_db_backend.async_save_objects(dict(subentry.data), collection_name, tool_embeddings)
+                    await self._entry.vector_db_backend.async_replace_collection(dict(subentry.data), collection_name, tool_embeddings)
                     self._entry.vector_db_backend.cache_collection_objects(collection_name, exposed_tools)
                     total_embedded_tools += len(tool_embeddings)
                 else:

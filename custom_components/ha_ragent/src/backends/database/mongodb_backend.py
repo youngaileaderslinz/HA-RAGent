@@ -1,5 +1,9 @@
+import asyncio
 import logging
+from collections import defaultdict
 from typing import Any, Dict, List
+from urllib.parse import quote_plus
+from bson import ObjectId
 from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
 from pymongo import AsyncMongoClient
 from pymongo.errors import OperationFailure
@@ -32,6 +36,7 @@ _logger = BaseLogger(__name__)
 class MongoDbBackend(ABaseDbBackend):
     def __init__(self, hass: HomeAssistant, client_options: dict[str, Any]):
         super().__init__(hass, client_options)
+        self._replacement_locks = defaultdict(asyncio.Lock)
         self.db_name = get_setting_value(CONF_VECTOR_DB_NAME, self.client_options)
         self.url = MongoDbBackend._format_url(
             username=get_setting_value(CONF_VECTOR_DB_USERNAME, self.client_options),
@@ -47,7 +52,8 @@ class MongoDbBackend(ABaseDbBackend):
 
     @staticmethod
     def _format_url(username: str, password: str, hostname: str, port: str, ssl: bool) -> str:
-        return f"mongodb://{username}:{password}@{hostname}:{port}/?ssl={'true' if ssl else 'false'}&directConnection=true"
+        credentials = f"{quote_plus(username)}:{quote_plus(password or '')}@" if username else ""
+        return f"mongodb://{credentials}{hostname}:{port}/?ssl={'true' if ssl else 'false'}&directConnection=true"
     
     def _get_connection(self) -> AsyncMongoClient:
         return AsyncMongoClient(self.url)
@@ -82,7 +88,7 @@ class MongoDbBackend(ABaseDbBackend):
                 "listSearchIndexes": collection_name,
                 "name": index_name,
             })
-            indexes = result.get("indexes", [])
+            indexes = result.get("cursor", {}).get("firstBatch", [])
             return any(index.get("name") == index_name for index in indexes)
         except OperationFailure as err:
             if err.code == 125:
@@ -156,6 +162,29 @@ class MongoDbBackend(ABaseDbBackend):
             if conn:
                 await conn.close()
     
+    @invalidates_cache
+    async def async_replace_collection(self, config_subentry, collection_name, embeddings, *, id_field=None) -> None:
+        async with self._replacement_locks[collection_name]:
+            conn = self._get_connection()
+            try:
+                database = self._get_database(conn)
+                await self._async_init_database(conn, database, collection_name, len(embeddings[0].vector_embedding))
+                collection = database[collection_name]
+                previous_ids = [document["_id"] async for document in collection.find({}, {"_id": 1})]
+                documents = [{**record.to_dict(), "_id": ObjectId()} for record in embeddings]
+                try:
+                    await collection.insert_many(documents)
+                except Exception:
+                    try:
+                        await collection.delete_many({"_id": {"$in": [document["_id"] for document in documents]}})
+                    except Exception as err:
+                        _logger.log_string(logging.WARNING, f"Could not remove incomplete MongoDB replacement: {err}")
+                    raise
+                if previous_ids:
+                    await collection.delete_many({"_id": {"$in": previous_ids}})
+            finally:
+                await conn.close()
+
     @invalidates_cache
     async def async_reset_collection(self, config_subentry: dict, collection_name: str, embedding_length: int) -> None:
         conn = None
@@ -280,7 +309,7 @@ class MongoDbBackend(ABaseDbBackend):
             if not await self._async_collection_exists(conn, collection_name):
                 return []
             collection = self._get_collection(conn, collection_name)
-            projection = {"_id": 0}
+            projection = {"_id": 0, "vector_embedding": 0}
             cursor = collection.find({}, projection)
             results = await cursor.to_list(length=None)
             return [object_type.parse_object(doc) for doc in results]

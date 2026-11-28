@@ -147,13 +147,9 @@ class DeviceExtractor:
             entities_to_embed = [entity_id for entity_id in exposed_entities if entity_id.partition(".")[0] != SCRIPT_DOMAIN]
             _logger.log_string(logging.DEBUG, f"Device embedding starting: {len(all_entities)} total entities, "f"{len(exposed_entities)} exposed to conversation, "f"{len(entities_to_embed)} without script entities.")
 
-            if not exposed_entities:
-                _logger.log_string(logging.WARNING, "No entities are exposed to Conversation. Skipping embedding and preserving existing vectors.")
-                return
-
             try:
                 collection_name = f"devices_{subentry_id}"
-                device_list = await self._async_get_embeddable_devices(entities_to_embed)
+                device_list = await self._async_get_embeddable_devices(entities_to_embed) if entities_to_embed else []
                 if not device_list:
                     await self._entry.vector_db_backend.async_cleanup_collection(dict(subentry.data), collection_name)
                     self._entry.vector_db_backend.cache_collection_objects(collection_name, [])
@@ -165,11 +161,8 @@ class DeviceExtractor:
                 )
 
                 if device_embeddings:
-                    embedding_len = len(device_embeddings[0].vector_embedding)
-                    self._entry.vector_db_backend.invalidate_collection_cache(collection_name)
-                    await self._entry.vector_db_backend.async_reset_collection(dict(subentry.data), collection_name, embedding_len)
                     _logger.log_string(logging.DEBUG, f"Saving {len(device_embeddings)} device embeddings to collection {collection_name}.")
-                    await self._entry.vector_db_backend.async_save_objects(dict(subentry.data), collection_name, device_embeddings)
+                    await self._entry.vector_db_backend.async_replace_collection(dict(subentry.data), collection_name, device_embeddings)
                     self._entry.vector_db_backend.cache_collection_objects(collection_name, device_list)
                     total_embedded_devices += len(device_embeddings)
                 else:

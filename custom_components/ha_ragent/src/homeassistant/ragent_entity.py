@@ -38,14 +38,6 @@ class RAGentEntity(entity.Entity):
         self.entry_id = entry.entry_id
         self.subentry_id = subentry.subentry_id
 
-        # create update handler
-        self.async_on_remove(entry.add_update_listener(self._async_update_options))
-
-    async def _async_update_options(self, hass: HomeAssistant, config_entry: RAGentConfigEntry) -> None:
-        for subentry in config_entry.subentries.values():
-            if subentry.subentry_id == self.subentry_id:
-                hass.config_entries.async_update_entry(config_entry, options=self.runtime_options)
-
     @property
     def entry(self) -> RAGentConfigEntry:
         try:

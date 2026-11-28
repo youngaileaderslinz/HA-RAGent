@@ -381,7 +381,7 @@ class ToolHelper:
             metadata.is_area_aware,
             metadata.is_device_class_aware,
         )):
-            return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
         original_name = args.pop("original_name", None)
         friendly_name = args.pop("friendly_name", None)
         # Some integrations (notably scripts) explicitly declare entity_id.
