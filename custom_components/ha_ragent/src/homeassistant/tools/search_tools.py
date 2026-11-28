@@ -26,6 +26,7 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
+from custom_components.ha_ragent.src.homeassistant.helpers.source_ranker import SourceRanker
 from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
 from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
@@ -47,7 +48,10 @@ class RAGentSemanticSearchTool(RAGentTool):
             )): {
                 probatio.Optional("area"): str,
                 probatio.Optional("floor"): str,
-                probatio.Optional("domain", description="Omit unless the user specifies device types."): probatio.Any(str, [str]),
+                probatio.Optional("domain", description=(
+                    "Exact Home Assistant entity domains. If inferred and no_matches, retry with the "
+                    "same location and a device-name query without domain."
+                )): probatio.Any(str, [str]),
                 probatio.Optional("integration"): str,
                 probatio.Optional("entity_type", description="Entity domain."): str,
                 probatio.Optional("device_type", description="Device class."): str,
@@ -81,6 +85,7 @@ class RAGentSemanticSearchTool(RAGentTool):
         self.translations = RAGentTranslations(language or "en")
         self.description = self.translations.tool(RAGENT_SEMANTIC_SEARCH_TOOL_NAME)
         self._latest_request = ""
+        self._current_floor = ""
         self._contextual_query = ""
         self._candidate_context: list[dict[str, object]] = []
         self._requested_capabilities: list[dict[str, object]] = []
@@ -211,6 +216,7 @@ class RAGentSemanticSearchTool(RAGentTool):
         """Bind trusted context for the current conversation turn."""
         self.reset_turn()
         self._latest_request = self._clean(latest_request)
+        self._current_floor = self._clean(floor)
         self._contextual_query = self._build_search_query(
             latest_request=latest_request,
             area=area,
@@ -402,7 +408,8 @@ class RAGentSemanticSearchTool(RAGentTool):
             raise ValueError("filters must be an object")
         values = dict(raw)
         ignored: dict[str, str] = {}
-        for field in ("area", "floor"):
+        floors = None
+        for field in ("floor", "area"):
             value = values.get(field)
             if not isinstance(value, str):
                 continue
@@ -412,7 +419,8 @@ class RAGentSemanticSearchTool(RAGentTool):
                 entries = area_registry.async_get(self.hass).async_list_areas()
                 id_field = "id"
             else:
-                entries = floor_registry.async_get(self.hass).async_list_floors()
+                floors = floor_registry.async_get(self.hass).async_list_floors()
+                entries = floors
                 id_field = "floor_id"
             key = normalized(value)
             exact = []
@@ -423,6 +431,28 @@ class RAGentSemanticSearchTool(RAGentTool):
                 elif key in {normalized(alias) for alias in entry.aliases}:
                     aliases.append(entry)
             matches = exact or aliases
+            short_name = SourceRanker.normalize(value)
+            if field == "area" and not matches and short_name:
+                if floors is None:
+                    floors = floor_registry.async_get(self.hass).async_list_floors()
+                floor_names = {floor.floor_id: floor.name for floor in floors}
+                requested_floor = values.get("floor")
+                preferred_floor = normalized(
+                    requested_floor if isinstance(requested_floor, str) else self._current_floor
+                )
+                on_floor = []
+                for entry in entries:
+                    floor_name = floor_names.get(getattr(entry, "floor_id", None), "")
+                    if SourceRanker.short_area_name(entry.name, floor_name) == short_name:
+                        matches.append(entry)
+                        if normalized(floor_name) == preferred_floor:
+                            on_floor.append(entry)
+                if len(matches) > 1:
+                    if len(on_floor) == 1:
+                        matches = on_floor
+                    else:
+                        names = ", ".join(sorted(entry.name for entry in matches))
+                        raise ValueError(f"Multiple areas match {value!r}. Use an exact area name ({names}).")
             if len(matches) == 1:
                 values[field] = matches[0].name
             else:
@@ -494,7 +524,10 @@ class RAGentSemanticSearchTool(RAGentTool):
                 values.pop(field, None)
         return SearchFilters(values).matches({"domain": domains, "entity_type": domains})
 
-    def _compact_result(self, kind: str, data: dict, query: str, filters: SearchFilters) -> dict:
+    def _compact_result(
+        self, kind: str, data: dict, filters: SearchFilters, *,
+        name_match: bool, capability_match: bool,
+    ) -> dict:
         identity = data["name"]
         result_id = self._result_id(kind, identity)
         self._results[result_id] = {"type": kind, "data": data}
@@ -514,13 +547,13 @@ class RAGentSemanticSearchTool(RAGentTool):
                 summary += "; " + "/".join(data["domains"])
             location = ""
         # Codes describe deterministic evidence; no free-form ranking payload.
-        if normalized(query) in {normalized(identity), normalized(str(name))}:
+        if name_match:
             rationale = "name_match"
         elif "state" in filters.values:
             rationale = "state_match"
         elif "area" in filters.values or "floor" in filters.values:
             rationale = "area_match"
-        elif kind == "tool" and data.get("action"):
+        elif capability_match:
             rationale = "capability_match"
         else:
             rationale = None
@@ -593,11 +626,15 @@ class RAGentSemanticSearchTool(RAGentTool):
                    for c in raw_capabilities):
                 raise ValueError("Invalid capability")
             # Keep capability/query pairs aligned, including duplicate text.
+            location = " ".join(filters.values.get(field, "") for field in ("area", "floor")).strip()
             pairs = []
             for index, query in enumerate(raw_queries):
                 query = self._clean(query)
                 capability = ToolRanker.normalize_requested_capability(raw_capabilities[index]) if raw_capabilities else {}
-                pair = (query or self._contextual_query, capability)
+                fallback = self._contextual_query
+                if location or (scope == "tools" and capability):
+                    fallback = self._latest_request or location or fallback
+                pair = ((query or fallback)[:RAGENT_MAX_SEARCH_QUERY_CHARS], capability)
                 if not any(normalized(pair[0]) == normalized(q) and capability == c for q, c in pairs):
                     pairs.append(pair)
             if not pairs or any(not query for query, _ in pairs):
@@ -630,6 +667,9 @@ class RAGentSemanticSearchTool(RAGentTool):
             ):
                 return {"status": "same_as", "search_id": previous["search_id"], "result_ids": result_ids, **metadata}
         device_batches, tool_batches = [], []
+        device_name_matches: set[str] = set()
+        tool_name_matches: set[str] = set()
+        capability_matches: set[str] = set()
         device_limit = tool_limit = 0
         embedding_cache = {}
         failures: list[str] = []
@@ -657,7 +697,15 @@ class RAGentSemanticSearchTool(RAGentTool):
                         failures=failures)
                     if failures:
                         return {"status": "retrieval_error", "error": failures[0], **metadata}
-                    device_batches.append([self._device_candidate(d) for d in devices if self._device_is_exposed(d.id)])
+                    exposed = [device for device in devices if self._device_is_exposed(device.id)]
+                    device_batches.append([self._device_candidate(device) for device in exposed])
+                    device_name_matches.update(
+                        device.id for device in exposed
+                        if any(
+                            normalized(query) == normalized(name)
+                            for name in (device.id, device.friendly_name, *(device.aliases or ())) if name
+                        )
+                    )
                 if scope == "tools" and max_tools > 0:
                     tool_query = self._tool_search_query(query, devices, capability)
                     tool_embedding = self._shared_query_embedding(embedding_cache, entry, subentry, tool_query)
@@ -669,15 +717,34 @@ class RAGentSemanticSearchTool(RAGentTool):
                     if failures:
                         return {"status": "retrieval_error", "error": failures[0], **metadata}
                     _logger.log_payload("search.ranking", query=tool_query, vector=scored, evidence=evidence)
+                    exposed_tools = tools[:max_tools]
+                    tool_name_matches.update(
+                        tool.name for tool in exposed_tools if normalized(query) == normalized(tool.name)
+                    )
+                    if capability:
+                        required_score = (1.0 if capability["action"] else 0.0) + (
+                            0.5 if capability["domains"] else 0.0
+                        )
+                        capability_matches.update(
+                            tool.name for tool in exposed_tools
+                            if ToolRanker.tool_capability_compatibility(tool, capability) >= required_score
+                        )
                     tool_batches.append([{
                         "name": t.name, "description": t.description, "parameters": t.parameters or {},
                         "metadata": t.metadata.to_dict() if t.metadata else {},
                         "action": t.canonical_action, "domains": list(t.canonical_supported_domains),
-                    } for t in tools[:max_tools]])
+                    } for t in exposed_tools])
         devices = self._merge_query_candidates(device_batches, device_limit)
         tools = self._merge_query_candidates(tool_batches, tool_limit)
-        results = [self._compact_result(kind, data, pairs[0][0], filters)
-                   for kind, batch in (("device", devices), ("tool", tools)) for data in batch]
+        results = [
+            self._compact_result("device", data, filters,
+                                 name_match=data["name"] in device_name_matches, capability_match=False)
+            for data in devices
+        ] + [
+            self._compact_result("tool", data, filters, name_match=data["name"] in tool_name_matches,
+                                 capability_match=data["name"] in capability_matches)
+            for data in tools
+        ]
         response = {"status": "ok" if results else "no_matches", "search_id": key, "mode": mode,
                     "results": results, **metadata}
         if not results and filters.values:

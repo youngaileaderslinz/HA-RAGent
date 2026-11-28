@@ -344,13 +344,6 @@ class ToolRanker:
             ranking_evidence["description_schema_lexical"] = dict(description_scores)
             ranking_evidence["fused"] = dict(fused)
             ranking_evidence["vector"] = dict(semantic_scores)
-        if requested_capability and any(
-            score >= 0 for score in compatibility_scores.values()
-        ):
-            scored = [
-                item for item in scored
-                if compatibility_scores[item[2]] >= 0
-            ]
         # Near-identical tools must not monopolize a small result window. Keep
         # the best member of each declared/observable capability first, then
         # use duplicates only to fill remaining slots.

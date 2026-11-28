@@ -40,6 +40,36 @@ class DeviceRanker:
         )
 
     @staticmethod
+    def requested_areas(query: str, devices: Iterable[Any], current_floor: str = "") -> set[str]:
+        """Find whole area names, aliases and floor-qualified room names in a request."""
+        query_text = f" {SourceRanker.normalize(query)} "
+        floor = SourceRanker.normalize(current_floor)
+        direct_matches: set[str] = set()
+        short_matches: dict[str, dict[str, str]] = {}
+        directly_named_shorts: set[str] = set()
+        for device in devices:
+            if not device.area_name:
+                continue
+            area = device.area_name.casefold()
+            shorthand = SourceRanker.short_area_name(device.area_name, device.floor_name)
+            names = (device.area_name, *(device.area_aliases or ()))
+            if any(name and f" {SourceRanker.normalize(name)} " in query_text for name in names):
+                direct_matches.add(area)
+                directly_named_shorts.add(shorthand)
+            if shorthand and f" {shorthand} " in query_text:
+                short_matches.setdefault(shorthand, {})[area] = SourceRanker.normalize(device.floor_name)
+        for shorthand, matches in short_matches.items():
+            if shorthand in directly_named_shorts:
+                continue
+            on_named_floors = [
+                area for area, area_floor in matches.items() if f" {area_floor} " in query_text
+            ]
+            on_current_floor = [area for area, area_floor in matches.items() if area_floor == floor]
+            preferred = on_current_floor if len(on_current_floor) == 1 else matches
+            direct_matches.update(on_named_floors or preferred)
+        return direct_matches
+
+    @staticmethod
     def device_search_confidence(
         devices: Iterable[T],
         vector_results: Iterable[ScoredResult[T]] = (),
@@ -262,18 +292,15 @@ class DeviceRanker:
                 & preferred_domains
             )
         }
-        preferred_area_candidates = {
-            str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            )
-            for device in scored_devices
-            if str(
+        preferred_area_candidates: dict[str, str] = {}
+        for candidate_key, device in devices_by_key.items():
+            area = str(
                 SourceRanker.candidate_value(device, "area_name", "")
                 or SourceRanker.candidate_value(device, "area", "")
                 or ""
-            ).casefold() in preferred_areas
-        }
+            ).casefold()
+            if area in preferred_areas:
+                preferred_area_candidates[candidate_key] = area
         # ``minimum`` is a safety setting, not a desired exposure count. Prune
         # using the final hybrid confidence distribution, retaining explicit
         # identity evidence even when its vector score is weak.
@@ -314,7 +341,6 @@ class DeviceRanker:
         decisions: list[dict[str, object]] = []
         selected_keys: set[str] = set()
         previous_score = top_score
-        candidate_keys = eligible_keys
         # A direct, exact identity mention is stronger current-turn evidence
         # than continuity. Preserve historical targets for ambiguous language,
         # including false-high distributions, but never replace an explicitly
@@ -335,7 +361,28 @@ class DeviceRanker:
         # Successful historical targets are continuity evidence, not current
         # identity evidence. Carry them through this final gate independently
         # of the current score thresholds.
-        candidate_keys |= preserved_keys
+        candidate_keys = eligible_keys | preserved_keys
+        area_keys: set[str] = set()
+        if len(preferred_areas) > 1:
+            # Give each requested room a slot before filling from the shared
+            # confidence band, where one room can have much stronger scores.
+            best_by_area: dict[str, str] = {}
+            for candidate_key, area in sorted(
+                preferred_area_candidates.items(),
+                key=lambda item: final_scores.get(item[0], 0.0),
+                reverse=True,
+            ):
+                if not preferred_domain_candidates or candidate_key in preferred_domain_candidates:
+                    best_by_area.setdefault(area, candidate_key)
+            area_keys = set(best_by_area.values())
+            candidate_keys |= area_keys
+            scored_devices = [devices_by_key[key] for key in best_by_area.values()] + [
+                device for device in scored_devices
+                if str(
+                    SourceRanker.candidate_value(device, "id", "")
+                    or SourceRanker.candidate_value(device, "name", "")
+                ) not in area_keys
+            ]
         target_count = min(ceiling, len(candidate_keys))
 
         for index, device in enumerate(scored_devices):
@@ -354,17 +401,11 @@ class DeviceRanker:
                 str(value).casefold() for value in raw_candidate_domains
             }
             preferred = bool(preferred_domains & candidate_domains)
-            candidate_area = str(
-                SourceRanker.candidate_value(device, "area_name", "")
-                or SourceRanker.candidate_value(device, "area", "")
-                or ""
-            ).casefold()
-            area_compatible = not preferred_areas or candidate_area in preferred_areas
             plausible = candidate_key in candidate_keys
             preserved = candidate_key in preserved_keys
             if preferred_domain_candidates and not preferred and not preserved:
                 plausible = False
-            if preferred_area_candidates and not area_compatible and not preserved:
+            if preferred_area_candidates and candidate_key not in preferred_area_candidates and not preserved:
                 plausible = False
             include = (
                 plausible
@@ -374,6 +415,8 @@ class DeviceRanker:
             reason = (
                 "preserved successful target"
                 if preserved else
+                "highest-ranked candidate in a requested area"
+                if include and candidate_key in area_keys else
                 "top-ranked candidate anchors recall"
                 if index == 0 else
                 "included from the confidence band"
