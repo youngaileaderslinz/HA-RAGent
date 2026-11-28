@@ -177,9 +177,7 @@ async def test_startup_embedding_persists_more_than_zero_tools(monkeypatch) -> N
             )
         ),
         vector_db_backend=SimpleNamespace(
-            async_reset_collection=AsyncMock(),
-            async_save_objects=AsyncMock(),
-            invalidate_collection_cache=lambda _name: None,
+            async_replace_collection=AsyncMock(),
             cache_collection_objects=lambda _name, _objects: None,
         ),
     )
@@ -193,7 +191,20 @@ async def test_startup_embedding_persists_more_than_zero_tools(monkeypatch) -> N
     await extractor.async_embed_exposed_tools("sub")
 
     entry.embedder_backend.async_embed_object.assert_awaited_once()
-    entry.vector_db_backend.async_save_objects.assert_awaited_once()
+    entry.vector_db_backend.async_replace_collection.assert_awaited_once()
+
+
+@_run_async
+async def test_tool_refresh_keeps_previous_collection_when_discovery_fails(monkeypatch) -> None:
+    backend = SimpleNamespace(async_cleanup_collection=AsyncMock(), async_replace_collection=AsyncMock())
+    entry = SimpleNamespace(subentries={"sub": _subentry()}, vector_db_backend=backend)
+    extractor = ToolExtractor(SimpleNamespace(), entry)
+    monkeypatch.setattr(extractor, "_async_get_embeddable_tools", AsyncMock(side_effect=RuntimeError("API unavailable")))
+
+    await extractor.async_embed_exposed_tools("sub")
+
+    backend.async_cleanup_collection.assert_not_awaited()
+    backend.async_replace_collection.assert_not_awaited()
 
 
 @_run_async

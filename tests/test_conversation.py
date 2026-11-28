@@ -23,7 +23,9 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.homeassistant import ragent as ragent_module
 from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
+from custom_components.ha_ragent.src.homeassistant.helpers import tool_helper
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
 from custom_components.ha_ragent.src.translation import RAGentTranslations
@@ -554,3 +556,82 @@ def test_streaming_preserves_tool_validation_and_stores_each_message_once(expose
     assert len(chat_log.content) == 4
     assert len([message for message in chat_log.content if message.role == "assistant"]) == 2
     assert chat_log.content[-1].content == ("Done." if exposed else "Unavailable.")
+
+
+@pytest.mark.parametrize(("domain", "request_text", "expected"), [
+    ("light", "Turn on the main light.", "retry"),
+    ("light", "Schalte das Hauptlicht ein.", None),
+    ("light", "Turn on light.bedroom_left.", "retry"),
+    ("fan", "Enciende el ventilador de torre.", "retry"),
+    ("fan", "Turn on all fans except the tower fan.", None),
+    ("fan", "Schalte alle Ventilatoren außer dem Turmventilator ein.", None),
+    ("fan", "Turn on all fans.", "group"),
+    ("fan", "Turn on the bedroom fans.", "group"),
+    ("fan", "Schalte alle Ventilatoren im Schlafzimmer ein.", "group"),
+])
+@pytest.mark.parametrize("target_field", ["name", "entity_id"])
+def test_device_action_respects_scope_when_model_omits_target(
+    monkeypatch, domain, request_text, expected, target_field,
+):
+    intent_type = type("IntentTool", (), {})
+    monkeypatch.setattr(tool_helper.llm, "IntentTool", intent_type, raising=False)
+    monkeypatch.setattr(tool_helper.entity_registry, "async_get", lambda hass: hass.entities, raising=False)
+    tool = LlmTool(
+        "intent__HassTurnOn" if target_field == "name" else "VendorAction", "Turn on devices",
+        parameters={"properties": {target_field: {}, "area": {}, "domain": {}}},
+        metadata=ToolMetadata(is_area_aware=True, is_domain_aware=True),
+    )
+    api = SimpleNamespace(
+        tools=[SimpleNamespace(name=tool.name, tool=intent_type())] if target_field == "name" else [],
+        async_call_tool=AsyncMock(return_value={"success": True}),
+    )
+    aliases = ["Main Light", "Hauptlicht"] if domain == "light" else [
+        "Tower Fan", "Ventilador de torre", "Turmventilator",
+    ]
+    target_id = f"{domain}.bedroom_left"
+    candidates = [
+        {"name": target_id, "friendly_name": "Bedroom Left",
+         "aliases": aliases, "area": "Bedroom", "domain": [domain]},
+        {"name": f"{domain}.bedroom_right", "area": "Bedroom", "domain": [domain]},
+        {"name": f"{domain}.guest_left", "aliases": aliases,
+         "area": "Guest Room", "domain": [domain]},
+    ]
+    tool_args = {"area": "Bedroom", "domain": [domain]}
+    model_requests = []
+
+    async def send(_config, messages, _tools):
+        model_requests.append(list(messages))
+        if len(model_requests) == 1 or (len(model_requests) == 2 and expected == "retry"):
+            args = tool_args if len(model_requests) == 1 else {**tool_args, target_field: target_id}
+            yield f'```homeassistant\n{json.dumps({"tool": tool.name, "arguments": args})}\n```'
+        else:
+            yield "Which device?" if expected is None else "Done."
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(states={}, entities={}),
+        entry=SimpleNamespace(llm_backend=SimpleNamespace(async_send_chat_request=send),
+                              translations=RAGentTranslations.default("en")),
+        subentry=SimpleNamespace(data={}), runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 3},
+    )
+    user_input = SimpleNamespace(
+        text=request_text, agent_id="agent", language="en", conversation_id="conversation",
+    )
+    chat_log = SimpleNamespace(content=[])
+    history = HistoryManager({})
+    history.build_prompt_history(chat_log, user_input, "rules", "state")
+    asyncio.run(ragent_module.RAGent._async_prompt_model(
+        agent, api, user_input, [tool], chat_log, history, candidates, request_text,
+        ContinuityContext(),
+    ))
+
+    if expected != "group":
+        failure = model_requests[1][-1]["content"]
+        assert "The request mentions specific devices" in str(failure)
+        assert target_id in str(failure)
+    if expected is None:
+        api.async_call_tool.assert_not_awaited()
+    else:
+        api.async_call_tool.assert_awaited_once()
+        executed = api.async_call_tool.await_args.args[0]
+        expected_args = tool_args if expected == "group" else {**tool_args, target_field: target_id}
+        assert executed.tool_args == expected_args

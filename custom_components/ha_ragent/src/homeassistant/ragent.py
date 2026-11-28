@@ -455,7 +455,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                         try:
                             is_custom_api = isinstance(llm_api, RAGentAugmentedAPIInstance)
                             is_custom_search_tool = tool_helper.is_scheduled_action_tool(tool_name)
-                            sanitized_tool_call = tool_helper.sanitize_tool_call(tool_call, active_candidate_context)
+                            sanitized_tool_call = tool_helper.sanitize_tool_call(
+                                tool_call, active_candidate_context,
+                                request_text=getattr(user_input, "text", request_query),
+                            )
                             
                             if is_custom_api and is_custom_search_tool:
                                 llm_api.set_scheduling_context(request_query, formatted_messages, active_candidate_context, continuity)

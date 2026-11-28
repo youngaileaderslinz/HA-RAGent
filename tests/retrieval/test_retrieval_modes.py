@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -6,6 +7,7 @@ import pytest
 
 from custom_components.ha_ragent.src.const import (
     CONF_RETRIEVAL_METHOD,
+    CONF_EMBEDDING_MODEL,
     RETRIEVAL_METHOD_AUTOMATIC,
     RETRIEVAL_METHOD_LEXICAL,
     RETRIEVAL_METHOD_VECTOR,
@@ -13,6 +15,7 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.homeassistant.helpers import device_ranker, tool_ranker, source_ranker
 from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
+from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
 from custom_components.ha_ragent.src.homeassistant.ragent import RAGent
 from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
 from custom_components.ha_ragent.src.models.embedding.device import Device
@@ -128,6 +131,113 @@ def test_lexical_continuity_keeps_recent_context_without_embeddings():
     assert context.key in continuity.selected_turn_keys
     assert "fan.previous" in continuity.entities
     embed.assert_not_awaited()
+
+
+def test_continuity_batches_history_and_reuses_vectors_until_model_changes():
+    past = [TurnContext(str(turn), f"prior turn {turn}") for turn in range(6)]
+    embed = AsyncMock(return_value=[[1.0, 0.0]] * len(past))
+    agent = SimpleNamespace(
+        subentry=SimpleNamespace(data={CONF_EMBEDDING_MODEL: "a"}),
+        entry=SimpleNamespace(embedder_backend=SimpleNamespace(async_embed_texts=embed), translations=None),
+        _history_embeddings=OrderedDict(),
+    )
+
+    async def run():
+        first = await RAGent._async_embed_history(agent, past)
+        assert first == await RAGent._async_embed_history(agent, past)
+        assert embed.await_count == 1
+        assert embed.await_args.args[1] == [turn.text for turn in past]
+        agent.subentry.data[CONF_EMBEDDING_MODEL] = "b"
+        await RAGent._async_embed_history(agent, past)
+        assert embed.await_count == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "room_names,floor_names,light_names,requests",
+    [
+        pytest.param(
+            ("Bedroom", "Hallway", "Bath", "Bathroom"),
+            ("1st Floor", "2nd Floor"),
+            ("Ceiling light", "Mirror light"),
+            (
+                "Turn on the light in the bathroom and the light in the hallway",
+                "Turn on the light in the bathroom and the light in the hallway on the 2nd Floor",
+            ),
+            id="english",
+        ),
+        pytest.param(
+            ("Schlafzimmer", "Flur", "Bad", "Badezimmer"),
+            ("1. Obergeschoss", "2. Obergeschoss"),
+            ("Deckenlicht", "Spiegelleuchte"),
+            (
+                "Schalte das Licht im Badezimmer und im Flur ein",
+                "Schalte das Licht im Badezimmer und im Flur im 2. Obergeschoss ein",
+            ),
+            id="german",
+        ),
+    ],
+)
+@pytest.mark.parametrize("explicit_floor", [False, True], ids=["current-floor", "requested-floor"])
+def test_automatic_retrieval_prefers_both_named_rooms_over_the_current_room(
+    room_names, floor_names, light_names, requests, explicit_floor,
+):
+    bedroom_name, hallway_name, bathroom_name, bathroom_alias = room_names
+    lower_floor, upper_floor = floor_names
+    ceiling_light, mirror_light = light_names
+    bedroom = Device("light.bedroom", ceiling_light, bedroom_name, upper_floor, domain=["light"])
+    downstairs = Device(
+        "light.downstairs", ceiling_light, f"{hallway_name} {lower_floor}", lower_floor, domain=["light"],
+    )
+    hallway = Device(
+        "light.hallway", ceiling_light, f"{hallway_name} {upper_floor}", upper_floor, domain=["light"],
+    )
+    bathroom = Device(
+        "light.bathroom", mirror_light, f"{bathroom_name} {upper_floor}", upper_floor,
+        domain=["light"], area_aliases=[bathroom_alias],
+    )
+    devices = [bedroom, downstairs, hallway, bathroom]
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=devices),
+        async_retrieve_scored_objects=AsyncMock(return_value=[
+            ScoredResult(device, score, rank)
+            for rank, (device, score) in enumerate(zip(devices, (0.99, 0.98, 0.76, 0.74)), 1)
+        ]),
+    )
+    entry = SimpleNamespace(options={}, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}))
+
+    implicit_request, explicit_request = requests
+    result = asyncio.run(retriever.async_retrieve_devices(
+        [1.0, 0.0], explicit_request if explicit_floor else implicit_request,
+        minimum=1, maximum=2, continuity=ContinuityContext(),
+        retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
+        current_area=bedroom_name, current_floor=lower_floor if explicit_floor else upper_floor,
+    ))
+
+    assert {device.id for device in result} == {hallway.id, bathroom.id}
+
+
+def test_filtered_vector_fallback_starts_with_shortlist_and_can_expand():
+    items = list(range(40))
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=items),
+        async_retrieve_scored_objects=AsyncMock(
+            side_effect=lambda *args: [ScoredResult(i, 1.0, i + 1) for i in items[:args[-1]]],
+        ),
+    )
+    options = {CONF_RETRIEVAL_METHOD: RETRIEVAL_METHOD_VECTOR}
+
+    def search(predicate):
+        return asyncio.run(SourceRetriever.async_retrieve_sources(
+            backend, int, options, "devices", [1.0], 4, predicate=predicate,
+        ))[0]
+
+    assert [item.item for item in search(lambda i: i < 8)] == [0, 1, 2, 3]
+    backend.async_retrieve_scored_objects.assert_awaited_once()
+    assert [item.item for item in search(lambda i: 12 <= i <= 15)] == [12, 13, 14, 15]
+    assert [call.args[-1] for call in backend.async_retrieve_scored_objects.await_args_list] == [4, 4, 8, 16]
 
 
 def test_zero_optional_tool_limit_keeps_required_tool_without_source_queries(monkeypatch):

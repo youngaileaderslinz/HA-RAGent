@@ -27,6 +27,23 @@ def test_empty_history_produces_no_structured_or_prompt_history() -> None:
     assert manager.filter_prompt_history(chat_log) == []
 
 
+def test_prompt_history_keeps_call_ids_paired_when_same_tool_fails() -> None:
+    calls = [SimpleNamespace(id=call_id, tool_name="HassTurnOn", tool_args={})
+             for call_id in ("first", "second")]
+    chat_log = SimpleNamespace(content=[
+        conversation.UserContent(content="Turn on the lights"),
+        conversation.AssistantContent(agent_id="agent", tool_calls=calls),
+        MessageHelper.create_tool_result_message("agent", "first", "HassTurnOn", {"success": True}),
+        MessageHelper.create_tool_failure_message("agent", "second", "HassTurnOn", ValueError("No match")),
+        conversation.UserContent(content="Which lights are on?"),
+    ])
+
+    history = HistoryManager({}).filter_prompt_history(chat_log)
+
+    assert [call.id for call in history[1].tool_calls] == ["first"]
+    assert history[2].tool_call_id == "first"
+
+
 def test_compact_search_and_duplicate_references_retain_weak_canonical_continuity(compact_search):
     search, _ = compact_search
     search_call = SimpleNamespace(tool_args={"search_queries": ["office"], "scope": "devices"})

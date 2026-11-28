@@ -14,6 +14,7 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_SCHEDULE_ACTION_TOOL_NAME,
     RAGENT_TOOL_NAME_ALIASES,
 )
+from custom_components.ha_ragent.src.models.retrieval.lexical_index import normalize as normalize_lexical_text
 from custom_components.ha_ragent.src.models.retrieval.search_contract import normalized
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
@@ -174,6 +175,9 @@ class ToolHelper:
             tool_metadata.is_area_aware,
             tool_metadata.is_device_class_aware,
         )):
+            return
+        # Entity lists are explicit service targets and must reach validation intact.
+        if "entity_id" in parameters and not isinstance(parameters["entity_id"], str):
             return
         
         is_domain_aware = tool_metadata.is_domain_aware if tool_metadata else False
@@ -413,10 +417,33 @@ class ToolHelper:
                 return False
         return True
 
+    @classmethod
+    def _mentioned_entity_ids(cls, request_text: str, candidates: list[dict[str, object]]) -> list[str]:
+        """Find literal entity IDs, names and aliases mentioned in the request."""
+        query = normalize_lexical_text(request_text)
+        if not query:
+            return []
+        query = f" {query} "
+        matches = set()
+        for candidate in candidates:
+            entity_id = candidate.get("name")
+            if not isinstance(entity_id, str) or not entity_id:
+                continue
+            names = {
+                normalize_lexical_text(value)
+                for field in ("name", "friendly_name", "aliases")
+                for value in cls._target_values(candidate.get(field))
+            }
+            if any(name and f" {name} " in query for name in names):
+                matches.add(entity_id)
+        return sorted(matches)
+
     def sanitize_tool_call(
         self,
         tool_call: ToolInput,
         candidates: list[dict[str, object]],
+        *,
+        request_text: str = "",
     ) -> ToolInput:
         """Build execution arguments using the internally indexed tool name."""
         tool = self._tools_by_name.get(tool_call.tool_name)
@@ -430,7 +457,17 @@ class ToolHelper:
         if not targets_entity_id and not is_target_aware:
             return self._copy_tool_input(tool_call, tool_call.tool_name, args)
         requested = args.get("entity_id") or args.get("name")
-        if not isinstance(requested, str) or not requested.strip():
+        if not requested and (targets_entity_id or args.get("friendly_name")):
+            requested = args.get("original_name")
+        if not self._target_values(requested):
+            mentioned = self._mentioned_entity_ids(request_text, candidates)
+            if mentioned:
+                raise ValueError(
+                    f"The request mentions specific devices ({', '.join(mentioned)}). "
+                    "Use exact entity IDs for the requested targets, or ask for clarification."
+                )
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
+        if not isinstance(requested, str):
             return self._copy_tool_input(tool_call, tool_call.tool_name, args)
         requested = normalized(requested)
         exact = [candidate for candidate in candidates if requested in self._target_values(candidate.get("name"))]

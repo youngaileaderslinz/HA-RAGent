@@ -58,6 +58,23 @@ def test_device_search_provides_ids_and_context_without_detail(compact_search):
     assert search.result_context(result) == ([], [])
 
 
+def test_search_rechecks_assist_exposure_after_a_device_is_hidden(compact_search, monkeypatch):
+    search, _ = compact_search
+    request = SimpleNamespace(tool_args={"search_queries": ["office"], "scope": "devices"})
+    original = asyncio.run(search._async_call(request))
+    revoked = original["results"][0]
+    monkeypatch.setattr(search_tools_module, "async_should_expose",
+                        lambda _hass, _assistant, entity_id: entity_id != revoked["entity_id"])
+
+    detail = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "operation": "detail", "result_id": revoked["id"], "scope": "devices",
+    })))
+    assert detail["status"] == "detail_error"
+    assert revoked["entity_id"] not in {device["name"] for device in search.result_context(original)[0]}
+    repeated = asyncio.run(search._async_call(request))
+    assert revoked["id"] not in {item["id"] for item in repeated["results"]}
+
+
 def test_detail_remains_available_for_missing_facts_and_unexposed_tools(compact_search):
     search, actions = compact_search
     devices = asyncio.run(search._async_call(SimpleNamespace(tool_args={
@@ -187,6 +204,70 @@ def test_location_filters_resolve_registry_names_ids_and_aliases(compact_search,
     assert result["status"] == "ok"
     assert len(result["results"]) == 4
     assert "ignored_filters" not in result
+
+
+@pytest.mark.parametrize(
+    "room,floor_names,upper_alias,request_text",
+    [
+        pytest.param(
+            "Hallway", ("Ground", "Upper"), "Upstairs",
+            "Turn on the hallway and bathroom lights",
+            id="english",
+        ),
+        pytest.param(
+            "Flur", ("Erdgeschoss", "Obergeschoss"), "Oben",
+            "Schalte das Licht im Flur und im Badezimmer ein",
+            id="german",
+        ),
+    ],
+)
+@pytest.mark.parametrize("floor_source", ["unique-room", "requested-floor", "current-floor", "ambiguous"])
+def test_short_area_filter_keeps_results_in_the_requested_room(
+    compact_search, room, floor_names, upper_alias, request_text, floor_source,
+):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    devices = asyncio.run(entry.vector_db_backend.async_get_lexical_objects(DeviceEmbedding, {}, "devices_agent"))
+    lower_floor, upper_floor = search_tools_module.floor_registry.async_get(search.hass).async_list_floors()
+    lower_floor.name, upper_floor.name = floor_names
+    upper_floor.aliases.add(upper_alias)
+    upper_room = f"{room} {upper_floor.name}"
+    lower_room = f"{room} {lower_floor.name}"
+    devices[2].area_name = upper_room
+    devices[2].floor_name = upper_floor.name
+    areas = search_tools_module.area_registry.async_get(search.hass).async_list_areas()
+    areas.append(SimpleNamespace(id="hallway_upper", name=upper_room, aliases=set(), floor_id=upper_floor.floor_id))
+    if floor_source != "unique-room":
+        areas.append(SimpleNamespace(id="hallway_ground", name=lower_room, aliases=set(), floor_id=lower_floor.floor_id))
+        devices[3].area_name = lower_room
+        devices[3].floor_name = lower_floor.name
+    current_floor = {"requested-floor": lower_floor.name, "current-floor": upper_floor.name}.get(floor_source, "")
+    filters = {"area": room, "domain": "light"}
+    if floor_source == "requested-floor":
+        filters["floor"] = upper_alias
+    search.set_search_context(
+        latest_request=request_text,
+        area="Office",
+        floor=current_floor,
+        candidates=[{"name": devices[0].id, "friendly_name": devices[0].friendly_name}],
+    )
+
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "filters": filters,
+    })))
+
+    if floor_source == "ambiguous":
+        assert result["status"] == "validation_error"
+        assert lower_room in result["error"]
+        assert upper_room in result["error"]
+        entry.embedder_backend.async_embed_text.assert_not_awaited()
+        return
+    assert result["status"] == "ok"
+    assert "ignored_filters" not in result
+    assert [(item["entity_id"], item["location"]) for item in result["results"]] == [
+        (devices[2].id, f"{upper_floor.name}/{upper_room}"),
+    ]
+    assert entry.embedder_backend.async_embed_text.await_args.args[1] == request_text
 
 
 @pytest.mark.parametrize("scope", ["devices", "tools"])
@@ -778,7 +859,11 @@ def test_search_embedding_failure_still_discovers_custom_tool():
     database.async_retrieve_scored_objects.assert_not_awaited()
 
 
-def test_semantic_tool_search_prioritizes_capability_without_filtering_custom_tools() -> None:
+@pytest.mark.parametrize("request_text,search_query", [
+    pytest.param("Turn off the kitchen light", "switch off lights", id="english"),
+    pytest.param("Schalte das Licht in der Küche aus", "Licht ausschalten", id="german"),
+])
+def test_semantic_tool_search_prioritizes_capability_without_filtering_custom_tools(request_text, search_query) -> None:
     timer = LlmTool(name="HassTimerCancel", description="Cancel a timer",
                     metadata=ToolMetadata(canonical_action="cancel", supported_domains=("timer",)))
     set_light = LlmTool(name="HassLightSet", description="Set light brightness",
@@ -795,7 +880,7 @@ def test_semantic_tool_search_prioritizes_capability_without_filtering_custom_to
     tool = _search_tool()
     tool._iter_searchable_entries = lambda: iter([(entry, "subentry", subentry, 3, 3, 3, 3)])
     tool.set_search_context(
-        latest_request="turn off the kitchen light",
+        latest_request=request_text,
         candidates=[{"name": "light.kitchen", "domain": ["light"]}],
     )
 
@@ -803,7 +888,7 @@ def test_semantic_tool_search_prioritizes_capability_without_filtering_custom_to
         tool._async_call(
             SimpleNamespace(
                 tool_args={
-                    "search_query": "switch off lights",
+                    "search_query": search_query,
                     "capabilities": [{"action": "off", "domain": "light"}],
                     "scope": "tools",
                 },
@@ -814,6 +899,39 @@ def test_semantic_tool_search_prioritizes_capability_without_filtering_custom_to
     candidate_names = [candidate["name"] for candidate in _candidates(tool, result, "tool")]
     assert candidate_names[0] == "HassTurnOff"
     assert set(candidate_names) == {"HassTimerCancel", "HassLightSet", "HassTurnOff"}
+    assert {item["name"] for item in result["results"] if item.get("rationale") == "capability_match"} == {
+        "HassTurnOff",
+    }
+
+
+@pytest.mark.parametrize("request_text", [
+    pytest.param("Stop the tunnel", id="english"),
+    pytest.param("Stoppe den Tunnel", id="german"),
+])
+def test_tool_search_does_not_treat_an_action_in_another_domain_as_a_capability_match(request_text):
+    stop_media = LlmTool(
+        "StopMedia", "Stop playback",
+        metadata=ToolMetadata(canonical_action="stop", supported_domains=("media_player",)),
+    )
+    entry = SimpleNamespace(
+        options={},
+        embedder_backend=_FakeEmbedder(),
+        vector_db_backend=_FakeToolVectorDatabase([stop_media]),
+    )
+    tool = _search_tool()
+    tool._iter_searchable_entries = lambda: iter([(entry, "subentry", SimpleNamespace(data={}), 1, 1, 1, 1)])
+    tool.set_search_context(
+        latest_request=request_text,
+        candidates=[{"name": "media_player.bedroom", "domain": ["media_player"]}],
+    )
+
+    result = asyncio.run(tool._async_call(SimpleNamespace(tool_args={
+        "scope": "tools", "capabilities": [{"action": "stop", "domain": "tunnel"}],
+    })))
+
+    assert result["results"][0]["name"] == stop_media.name
+    assert "rationale" not in result["results"][0]
+    assert entry.embedder_backend.queries == [f"{request_text}\nstop\ntunnel"]
 
 
 def test_structured_search_allows_query_only_discovery() -> None:

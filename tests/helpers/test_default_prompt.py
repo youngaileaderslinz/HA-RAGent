@@ -1,10 +1,12 @@
 import json
 
+import pytest
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from custom_components.ha_ragent.src.const import DEFAULT_STATE_PROMPT
+from custom_components.ha_ragent.src.const import DEFAULT_RULE_PROMPT, DEFAULT_STATE_PROMPT
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.memory import Memory
+from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
 def render_state(devices, memories, template=DEFAULT_STATE_PROMPT):
@@ -33,6 +35,21 @@ def test_default_state_prompt_renders_compact_device_and_memory_facts():
     assert "null" not in rendered
     assert "[]" not in rendered
     assert ": " not in rendered
+
+
+@pytest.mark.parametrize(("language", "turn_boundary"), [
+    ("en", "after the latest user message"),
+    ("de", "nach der letzten Benutzernachricht"),
+])
+def test_default_rules_show_single_device_arguments_and_scope_confirmation(language, turn_boundary):
+    translations = RAGentTranslations.default(language)
+    rules = DEFAULT_RULE_PROMPT.replace("<persona_prompt>", translations.prompt("PERSONA_PROMPTS"))
+    rules = rules.replace("<instruction_prompt>", translations.prompt("INSTRUCTION_PROMPT"))
+
+    assert '{"name":"light.desk"}' in rules
+    assert turn_boundary in rules
+    # Bound the always-present instructions independently of dynamic device context.
+    assert len(rules.split()) <= 220
 
 
 def test_prompt_template_supports_custom_field_names():

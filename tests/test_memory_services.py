@@ -11,6 +11,7 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.ha_ragent.src.const import CONF_MAX_MEMORY_ENTRIES, DOMAIN
+from custom_components.ha_ragent.src.backends.database.base_backend import ABaseDbBackend
 from custom_components.ha_ragent.src.homeassistant.helpers.memory_manager import MemoryManager
 from custom_components.ha_ragent.src.homeassistant.helpers import memory_service_helper
 from custom_components.ha_ragent.src.homeassistant.services.export_memories_service import (
@@ -60,13 +61,19 @@ def memory_hass(monkeypatch):
         async_upsert_objects=AsyncMock(side_effect=upsert),
         async_delete_objects=AsyncMock(side_effect=delete),
     )
+    async def replace(config, collection, embeddings, *, id_field=None):
+        await ABaseDbBackend.async_replace_collection(db, config, collection, embeddings, id_field=id_field)
+
+    db.async_replace_collection = AsyncMock(side_effect=replace)
     entry = SimpleNamespace(
         subentries={
             "source": SimpleNamespace(data={CONF_MAX_MEMORY_ENTRIES: 0}),
             "destination": SimpleNamespace(data={CONF_MAX_MEMORY_ENTRIES: 0}),
         },
         translations=RAGentTranslations("en"),
-        embedder_backend=SimpleNamespace(async_embed_text=AsyncMock(return_value=[1.0, 0.5])),
+        embedder_backend=SimpleNamespace(async_embed_object=AsyncMock(
+            side_effect=lambda _config, memories, _translations: [MemoryEmbedding(m, [1.0, 0.5]) for m in memories],
+        )),
         vector_db_backend=db,
     )
     registry_entries = {
@@ -119,10 +126,9 @@ def test_services_round_trip_preserves_metadata_and_subentry_isolation(memory_ha
         entry.vector_db_backend.async_delete_objects.assert_awaited_once_with(
             entry.subentries["destination"].data, "memories_destination", "id", [existing.id],
         )
-        assert [call[0] for call in writes.mock_calls] == ["delete", "upsert"]
-        entry.embedder_backend.async_embed_text.assert_awaited_once_with(
-            entry.subentries["destination"].data,
-            original.to_embedding_text(entry.translations), input_type="document",
+        assert [call[0] for call in writes.mock_calls] == ["upsert", "delete"]
+        entry.embedder_backend.async_embed_object.assert_awaited_once_with(
+            entry.subentries["destination"].data, [original], entry.translations,
         )
         embedding = entry.vector_db_backend.async_upsert_objects.call_args.args[3][0]
         assert isinstance(embedding, MemoryEmbedding)
@@ -161,7 +167,7 @@ def test_invalid_import_does_not_embed_or_write(memory_hass, payload):
         asyncio.run(_handle_import_memories(hass, SimpleNamespace(data={
             "entity_id": "conversation.source", "json": payload,
         })))
-    entry.embedder_backend.async_embed_text.assert_not_awaited()
+    entry.embedder_backend.async_embed_object.assert_not_awaited()
     entry.vector_db_backend.async_upsert_objects.assert_not_awaited()
     entry.vector_db_backend.async_delete_objects.assert_not_awaited()
     assert objects["memories_source"] == {existing.id: existing}
@@ -235,7 +241,7 @@ def test_empty_memory_import_clears_memories_without_creating_collection(memory_
             entry.vector_db_backend.async_delete_objects.assert_not_awaited()
         entry.vector_db_backend.async_ensure_collection_exists.assert_not_awaited()
         entry.vector_db_backend.async_upsert_objects.assert_not_awaited()
-        entry.embedder_backend.async_embed_text.assert_not_awaited()
+        entry.embedder_backend.async_embed_object.assert_not_awaited()
 
     asyncio.run(run())
 
@@ -245,7 +251,7 @@ def test_embedding_failure_does_not_write_partial_import(memory_hass, failure):
     hass, entry, objects = memory_hass
     existing = Memory.from_dict(record(3))
     objects["memories_source"] = {existing.id: existing}
-    entry.embedder_backend.async_embed_text.side_effect = [[1.0, 0.5], failure]
+    entry.embedder_backend.async_embed_object.side_effect = [failure]
     with pytest.raises((ServiceValidationError, RuntimeError)):
         asyncio.run(_handle_import_memories(hass, SimpleNamespace(data={
             "entity_id": "conversation.source", "json": json.dumps({"memories": [record(), record(2)]}),
@@ -263,6 +269,21 @@ def test_import_enforces_subentry_storage_limit(memory_hass):
         "memories": [record(retrieval_count=0), record(2, retrieval_count=10)],
     })))
     assert list(objects["memories_source"]) == [record(2)["id"]]
+
+
+def test_failed_memory_write_keeps_existing_memories(memory_hass):
+    hass, entry, objects = memory_hass
+    existing = Memory.from_dict(record())
+    objects["memories_source"] = {existing.id: existing}
+    entry.vector_db_backend.async_upsert_objects.side_effect = OSError("Database write failed")
+
+    with pytest.raises(OSError, match="Database write failed"):
+        asyncio.run(MemoryManager(hass, "entry", "source").async_import_memories({
+            "memories": [record(content="Replacement for the same ID"), record(2)],
+        }))
+
+    assert objects["memories_source"] == {existing.id: existing}
+    entry.vector_db_backend.async_delete_objects.assert_not_awaited()
 
 
 def test_service_schemas_accept_targets_and_require_json_text_or_object():
