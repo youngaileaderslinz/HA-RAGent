@@ -70,6 +70,8 @@ from custom_components.ha_ragent.src.const import (
     CONF_ALLOW_QUESTIONS,
     RAGENT_SCHEDULED_REQUEST_PREFIX,
     RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES,
+    RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
+    RAGENT_WEB_SEARCH_TOOL_NAME,
     RETRIEVAL_METHOD_LEXICAL,
     TRACE,
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
@@ -394,6 +396,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 for tool_call in tool_calls_in_iteration:
                     tool_name = tool_call.tool_name
                     is_search_tool = tool_helper.is_semantic_search_tool(tool_name)
+                    is_web_search = tool_name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
                     call_signature = tool_helper.tool_call_signature(tool_call)
                     timing_logger.log_timed_string(logging.DEBUG, f"Processing tool call: {call_signature}")
 
@@ -480,8 +483,9 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                     iteration_progress = True
                             elif tool_succeeded:
                                 iteration_progress = True
-                                completed_search_signatures.clear()
-                                seen_search_results.clear()
+                                if not is_web_search:
+                                    completed_search_signatures.clear()
+                                    seen_search_results.clear()
 
                             if tool_succeeded and is_search_tool:
                                 compact_search = "status" in parsed_tool_result
@@ -544,7 +548,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                         active_candidate_context = tool_helper.merge_candidates(active_candidate_context, discovered_candidates)
                                         if is_custom_api:
                                             llm_api.refresh_search_candidates(active_candidate_context)
-                            elif tool_succeeded:
+                            elif tool_succeeded and not is_web_search:
                                 if is_custom_api:
                                     llm_api.refresh_search_candidates(active_candidate_context, invalidate_results=True)
                                 tool_calls_overall.append((tool_call, parsed_tool_result))

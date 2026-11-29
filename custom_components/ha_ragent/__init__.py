@@ -30,6 +30,7 @@ from custom_components.ha_ragent.src.const import (
     CONF_VECTOR_DB_BACKEND_TYPE,
     CONF_EMBEDDING_BACKEND_TYPE,
     CONF_LLM_BACKEND_TYPE,
+    CONF_SEARCH_BACKEND_TYPE,
     
     RAGENT_LLM_API_ID,
     STARTUP_EMBEDDING_RUNNING_FLAG,
@@ -42,6 +43,7 @@ from custom_components.ha_ragent.src.backends.backends import (
     vector_db_to_class,
     embedding_backend_to_class,
     llm_backend_to_class,
+    search_backend_to_class,
 )
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.migration import async_migrate_entry
@@ -208,6 +210,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RAGentConfigEntry):
     entry.vector_db_backend = _create_vector_db_client(hass, get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, entry.data), entry)
     entry.embedder_backend = _create_embedding_client(hass, get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, entry.data), entry)    
     entry.llm_backend = _create_llm_client(hass, get_setting_value(CONF_LLM_BACKEND_TYPE, entry.data), entry)
+    search_backend = search_backend_to_class(get_setting_value(CONF_SEARCH_BACKEND_TYPE, entry.data))
+    entry.search_backend = search_backend(hass, dict(entry.options)) if search_backend else None
 
     if hass.is_running:
         await _async_forward_platforms_after_embeddings(hass, entry)

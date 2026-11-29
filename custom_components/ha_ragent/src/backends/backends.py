@@ -8,11 +8,15 @@ from custom_components.ha_ragent.src.backends.embedder.openai_backend import Ope
 from custom_components.ha_ragent.src.backends.llm.base_backend import ALlmBaseBackend
 from custom_components.ha_ragent.src.backends.llm.ollama_backend import OllamaLlmBackend
 from custom_components.ha_ragent.src.backends.llm.openai_backend import OpenAiLlmBackend
+from custom_components.ha_ragent.src.backends.search.base_backend import ABaseSearchBackend
+from custom_components.ha_ragent.src.backends.search.searxng_backend import SearxngBackend
 from custom_components.ha_ragent.src.const import (
     BACKEND_EMBEDDING_TYPE_OLLAMA,
     BACKEND_EMBEDDING_TYPE_OPENAI_COMPATIBLE,
     BACKEND_LLM_TYPE_OLLAMA,
     BACKEND_LLM_TYPE_OPENAI_COMPATIBLE,
+    BACKEND_SEARCH_TYPE_NONE,
+    BACKEND_SEARCH_TYPE_SEARXNG,
     BACKEND_VECTOR_DB_TYPE_CHROMA,
     BACKEND_VECTOR_DB_TYPE_FAISS,
     BACKEND_VECTOR_DB_TYPE_MONGODB,
@@ -51,3 +55,12 @@ def llm_backend_to_class(backend_type: str) -> ALlmBaseBackend:
     if backend_type not in backend_to_class:
         raise ValueError(f"Invalid LLM backend type: {backend_type}")
     return backend_to_class[backend_type]
+
+
+def search_backend_to_class(backend_type: str) -> type[ABaseSearchBackend] | None:
+    """Map the search setting to a backend class, if search is enabled."""
+    if backend_type == BACKEND_SEARCH_TYPE_NONE:
+        return None
+    if backend_type == BACKEND_SEARCH_TYPE_SEARXNG:
+        return SearxngBackend
+    raise ValueError(f"Invalid search backend type: {backend_type}")
