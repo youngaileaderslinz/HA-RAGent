@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
 from homeassistant.const import CONF_LLM_HASS_API
-from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.data_entry_flow import AbortFlow, section
 from homeassistant.helpers import llm
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -41,8 +41,12 @@ from custom_components.ha_ragent.src.const import (
     CONF_EMBEDDING_BACKEND_TYPE,
     CONF_EMBEDDING_MODEL,
     BACKEND_LLM_TYPE_OPTIONS,
+    BACKEND_SEARCH_TYPE_OPTIONS,
+    BACKEND_SEARCH_TYPE_SEARXNG,
     CONF_LLM_BACKEND_TYPE,
     CONF_LLM_MODEL,
+    CONF_SEARCH_BACKEND_TYPE,
+    CONF_SEARCH_URL,
     CONF_CONTEXT_LENGTH,
     RAGENT_LLM_API_ID,
     CONF_MAX_TOKENS,
@@ -105,49 +109,69 @@ def ui_schema_pick_backends(
         llm_backend_type=None,
         selected_language=None,
         options: dict[str, Any] | None = None,
+        *,
+        include_language: bool = True,
 ) -> probatio.Schema:
     """Build backend selection schema using supplied values or integration defaults."""
     options = options or {}
-    return probatio.Schema(
-        {
-            probatio.Required(
-                CONF_VECTOR_DB_BACKEND_TYPE,
-                default=get_value(ventor_db_backend_type, get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, options))
-            ): SelectSelector(SelectSelectorConfig(
-                options=BACKEND_VECTOR_DB_TYPE_OPTIONS,
-                translation_key=CONF_VECTOR_DB_BACKEND_TYPE,
-                multiple=False,
-                mode=SelectSelectorMode.DROPDOWN,
-            )),
-            probatio.Required(
-                CONF_EMBEDDING_BACKEND_TYPE,
-                default=get_value(embedding_backend_type, get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, options))
-            ): SelectSelector(SelectSelectorConfig(
-                options=BACKEND_EMBEDDING_TYPE_OPTIONS,
-                translation_key=CONF_EMBEDDING_BACKEND_TYPE,
-                multiple=False,
-                mode=SelectSelectorMode.DROPDOWN,
-            )),
-            probatio.Required(
-                CONF_LLM_BACKEND_TYPE,
-                default=get_value(llm_backend_type, get_setting_value(CONF_LLM_BACKEND_TYPE, options))
-            ): SelectSelector(SelectSelectorConfig(
-                options=BACKEND_LLM_TYPE_OPTIONS,
-                translation_key=CONF_LLM_BACKEND_TYPE,
-                multiple=False,
-                mode=SelectSelectorMode.DROPDOWN,
-            )),
-            probatio.Required(
-                CONF_SELECTED_LANGUAGE, 
-                default=get_value(selected_language, options.get(CONF_SELECTED_LANGUAGE, "en"))
-            ): SelectSelector(SelectSelectorConfig(
-                options=SELECTED_LANGUAGE_OPTIONS,
-                translation_key=CONF_SELECTED_LANGUAGE,
-                multiple=False,
-                mode=SelectSelectorMode.DROPDOWN,
-            )),
-        }
-    )
+    fields = {
+        probatio.Required(
+            CONF_VECTOR_DB_BACKEND_TYPE,
+            default=get_value(ventor_db_backend_type, get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, options))
+        ): SelectSelector(SelectSelectorConfig(
+            options=BACKEND_VECTOR_DB_TYPE_OPTIONS,
+            translation_key=CONF_VECTOR_DB_BACKEND_TYPE,
+            multiple=False,
+            mode=SelectSelectorMode.DROPDOWN,
+        )),
+        probatio.Required(
+            CONF_EMBEDDING_BACKEND_TYPE,
+            default=get_value(embedding_backend_type, get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, options))
+        ): SelectSelector(SelectSelectorConfig(
+            options=BACKEND_EMBEDDING_TYPE_OPTIONS,
+            translation_key=CONF_EMBEDDING_BACKEND_TYPE,
+            multiple=False,
+            mode=SelectSelectorMode.DROPDOWN,
+        )),
+        probatio.Required(
+            CONF_LLM_BACKEND_TYPE,
+            default=get_value(llm_backend_type, get_setting_value(CONF_LLM_BACKEND_TYPE, options))
+        ): SelectSelector(SelectSelectorConfig(
+            options=BACKEND_LLM_TYPE_OPTIONS,
+            translation_key=CONF_LLM_BACKEND_TYPE,
+            multiple=False,
+            mode=SelectSelectorMode.DROPDOWN,
+        )),
+        probatio.Required(
+            CONF_SEARCH_BACKEND_TYPE,
+            default=get_setting_value(CONF_SEARCH_BACKEND_TYPE, options),
+        ): SelectSelector(SelectSelectorConfig(
+            options=BACKEND_SEARCH_TYPE_OPTIONS,
+            translation_key=CONF_SEARCH_BACKEND_TYPE,
+            multiple=False,
+            mode=SelectSelectorMode.DROPDOWN,
+        )),
+    }
+    if include_language:
+        fields[probatio.Required(
+            CONF_SELECTED_LANGUAGE,
+            default=get_value(selected_language, options.get(CONF_SELECTED_LANGUAGE, "en")),
+        )] = SelectSelector(SelectSelectorConfig(
+            options=SELECTED_LANGUAGE_OPTIONS,
+            translation_key=CONF_SELECTED_LANGUAGE,
+            multiple=False,
+            mode=SelectSelectorMode.DROPDOWN,
+        ))
+    return probatio.Schema(fields)
+
+def flatten_backend_connections(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Convert sectioned connection input to the flat settings used by backends."""
+    return {
+        key: value
+        for backend_settings in user_input.values()
+        for key, value in backend_settings.items()
+    }
+
 
 def ui_schema_backend_connections(
         vector_db_backend_type: str,
@@ -166,7 +190,11 @@ def ui_schema_backend_connections(
         llm_host=None,
         llm_port=None,
         llm_ssl=None,
-        llm_api_key=None) -> probatio.Schema:
+        llm_api_key=None,
+        *,
+        search_backend_type: str | None = None,
+        search_url: str | None = None,
+) -> probatio.Schema:
     if vector_db_backend_type not in BACKEND_VECTOR_DB_TYPE_OPTIONS:
         raise AbortFlow(reason="unknown_vector_db_backend_type")
     
@@ -186,10 +214,10 @@ def ui_schema_backend_connections(
     elif vector_db_backend_type == BACKEND_VECTOR_DB_TYPE_CHROMA:
         vector_default_port = default_port_chroma
 
-    schema = {}
+    vector_db_schema = {}
     
     if vector_db_backend_type == BACKEND_VECTOR_DB_TYPE_MONGODB:
-        schema.update({
+        vector_db_schema.update({
             probatio.Optional(CONF_VECTOR_DB_USERNAME, default=vector_db_username if vector_db_username else ""): str,
             probatio.Optional(CONF_VECTOR_DB_PASSWORD, default=vector_db_password if vector_db_password else ""): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.PASSWORD)
@@ -197,7 +225,7 @@ def ui_schema_backend_connections(
         })
         
     if not vector_db_backend_type == BACKEND_VECTOR_DB_TYPE_FAISS:
-        schema.update({
+        vector_db_schema.update({
             probatio.Required(CONF_VECTOR_DB_HOST, default=vector_db_host if vector_db_host else ""): str,
             probatio.Optional(CONF_VECTOR_DB_PORT, default=vector_db_port if vector_db_port else vector_default_port): int,
             probatio.Required(CONF_VECTOR_DB_SSL, default=vector_db_ssl if vector_db_ssl else False): bool,
@@ -214,31 +242,43 @@ def ui_schema_backend_connections(
         openai_port=default_port_openai,
     )
     
-    schema.update({
+    vector_db_schema.update({
         probatio.Required(CONF_VECTOR_DB_NAME, default=vector_db_name if vector_db_name else f"ha_ragent_db_{uuid4()}"): str,
     })
 
-    schema.update({
+    embedding_schema = {
         probatio.Required(CONF_EMBEDDING_HOST, default=embedding_host if embedding_host else ""): str,
         probatio.Optional(CONF_EMBEDDING_PORT, default=embedding_port if embedding_port else embedding_default_port): int,
-    })
+    }
 
     if embedding_backend_type in EMBEDDING_BACKENDS_WITH_API_KEY:
-        schema[probatio.Optional(CONF_EMBEDDING_API_KEY, default=embedding_api_key if embedding_api_key else "")] = TextSelector(
+        embedding_schema[probatio.Optional(CONF_EMBEDDING_API_KEY, default=embedding_api_key if embedding_api_key else "")] = TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         )
-    schema[probatio.Required(CONF_EMBEDDING_SSL, default=embedding_ssl if embedding_ssl is not None else embedding_default_ssl)] = bool
+    embedding_schema[probatio.Required(CONF_EMBEDDING_SSL, default=embedding_ssl if embedding_ssl is not None else embedding_default_ssl)] = bool
 
-    schema.update({
+    llm_schema = {
         probatio.Required(CONF_LLM_HOST, default=llm_host if llm_host else ""): str,
         probatio.Optional(CONF_LLM_PORT, default=llm_port if llm_port else llm_default_port): int,
-    })
+    }
 
     if llm_backend_type in LLM_BACKENDS_WITH_API_KEY:
-        schema[probatio.Optional(CONF_LLM_API_KEY, default=llm_api_key if llm_api_key else "")] = TextSelector(
+        llm_schema[probatio.Optional(CONF_LLM_API_KEY, default=llm_api_key if llm_api_key else "")] = TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         )
-    schema[probatio.Required(CONF_LLM_SSL, default=llm_ssl if llm_ssl is not None else llm_default_ssl)] = bool
+    llm_schema[probatio.Required(CONF_LLM_SSL, default=llm_ssl if llm_ssl is not None else llm_default_ssl)] = bool
+
+    schema = {
+        probatio.Required("vector_db"): section(probatio.Schema(vector_db_schema), {"collapsed": False}),
+        probatio.Required("embedding"): section(probatio.Schema(embedding_schema), {"collapsed": False}),
+        probatio.Required("llm"): section(probatio.Schema(llm_schema), {"collapsed": False}),
+    }
+
+    if search_backend_type == BACKEND_SEARCH_TYPE_SEARXNG:
+        schema[probatio.Required("search")] = section(
+            probatio.Schema({probatio.Required(CONF_SEARCH_URL, default=search_url or ""): str}),
+            {"collapsed": False},
+        )
 
     return probatio.Schema(schema)
 

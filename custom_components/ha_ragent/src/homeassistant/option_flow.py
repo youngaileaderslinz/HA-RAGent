@@ -24,10 +24,20 @@ from custom_components.ha_ragent.src.const import (
     CONF_VECTOR_DB_PASSWORD,
     CONF_VECTOR_DB_USERNAME,
     CONF_VECTOR_DB_NAME,
+    CONF_SEARCH_BACKEND_TYPE,
+    CONF_SEARCH_URL,
 )
 
-from custom_components.ha_ragent.src.backends.backends import embedding_backend_to_class, llm_backend_to_class, vector_db_to_class
-from custom_components.ha_ragent.src.homeassistant.ui_schemas import ui_schema_backend_connections
+from custom_components.ha_ragent.src.backends.backends import (
+    embedding_backend_to_class,
+    llm_backend_to_class,
+    search_backend_to_class,
+    vector_db_to_class,
+)
+from custom_components.ha_ragent.src.homeassistant.ui_schemas import (
+    flatten_backend_connections,
+    ui_schema_backend_connections,
+)
 from custom_components.ha_ragent.src.utils import get_setting_value
 
 _logger = BaseLogger(__name__)
@@ -43,7 +53,7 @@ class RagentOptionsFlow(OptionsFlow):
         client_config = dict(self.config_entry.options)
 
         if user_input is not None:
-            client_config.update(user_input)
+            client_config.update(flatten_backend_connections(user_input))
             connect_err = await vector_db_to_class(get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, client_config)).async_validate_connection(self.hass, client_config)
 
             if not connect_err:
@@ -51,6 +61,11 @@ class RagentOptionsFlow(OptionsFlow):
             
             if not connect_err:
                 connect_err = await llm_backend_to_class(get_setting_value(CONF_LLM_BACKEND_TYPE, client_config)).async_validate_connection(self.hass, client_config)
+
+            if not connect_err:
+                search_backend = search_backend_to_class(get_setting_value(CONF_SEARCH_BACKEND_TYPE, client_config))
+                if search_backend is not None:
+                    connect_err = await search_backend.async_validate_connection(self.hass, client_config)
 
             if not connect_err:
                 return self.async_create_entry(data=client_config)
@@ -62,6 +77,8 @@ class RagentOptionsFlow(OptionsFlow):
             vector_db_backend_type=get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, client_config),
             embedding_backend_type=get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, client_config),
             llm_backend_type=get_setting_value(CONF_LLM_BACKEND_TYPE, client_config),
+            search_backend_type=get_setting_value(CONF_SEARCH_BACKEND_TYPE, client_config),
+            search_url=get_setting_value(CONF_SEARCH_URL, client_config),
             vector_db_username=get_setting_value(CONF_VECTOR_DB_USERNAME, client_config),
             vector_db_password=get_setting_value(CONF_VECTOR_DB_PASSWORD, client_config),
             vector_db_host=get_setting_value(CONF_VECTOR_DB_HOST, client_config),

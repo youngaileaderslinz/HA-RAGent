@@ -3,49 +3,87 @@
         "step": {
             "user": {
                 "title": "Configure HA RAGent",
-                "description": "Choose which vector database, embedding and LLM backends to use for this integration, then provide connection details (host, port, SSL) for the model APIs.",
+                "description": "Choose the backends and language for this integration.",
                 "data": {
                     "rag_vector_db_backend": "Vector database backend",
                     "rag_embedding_backend": "Embedding backend",
                     "rag_llm_backend": "LLM backend",
-                    "rag_selected_language": "Language",
-
-                    "rag_vector_db_username": "Database Username",
-                    "rag_vector_db_password": "Database Password",
-                    "rag_vector_db_host": "Vector DB Hostname",
-                    "rag_vector_db_port": "Vector DB Port",
-                    "rag_vector_db_ssl": "Use HTTPS",
-                    "rag_vector_db_name": "Database Name",
-
-                    "rag_embedding_host": "Embedding Hostname",
-                    "rag_embedding_port": "Embedding Port",
-                    "rag_embedding_ssl": "Use HTTPS",
-                    "rag_embedding_api_key": "Embedding API Key",
-
-                    "rag_llm_host": "LLM Hostname",
-                    "rag_llm_port": "LLM Port",
-                    "rag_llm_ssl": "Use HTTPS",
-                    "rag_llm_api_key": "LLM API Key"
+                    "rag_search_backend": "Search backend",
+                    "rag_selected_language": "Language"
+                }
+            },
+            "reconfigure": {
+                "title": "Reconfigure HA RAGent backends",
+                "description": "Choose the backends for this integration.",
+                "data": {
+                    "rag_vector_db_backend": "Vector database backend",
+                    "rag_embedding_backend": "Embedding backend",
+                    "rag_llm_backend": "LLM backend",
+                    "rag_search_backend": "Search backend"
+                }
+            },
+            "backend_connections": {
+                "title": "Backend connections",
+                "description": "Enter the connection details for the selected backends.",
+                "sections": {
+                    "vector_db": {
+                        "name": "Vector database",
+                        "data": {
+                            "rag_vector_db_username": "Database Username",
+                            "rag_vector_db_password": "Database Password",
+                            "rag_vector_db_host": "Vector DB Hostname",
+                            "rag_vector_db_port": "Vector DB Port",
+                            "rag_vector_db_ssl": "Use HTTPS",
+                            "rag_vector_db_name": "Database Name"
+                        },
+                        "data_description": {
+                            "rag_vector_db_username": "Optional username for the vector database",
+                            "rag_vector_db_password": "Optional password for the vector database",
+                            "rag_vector_db_name": "Name of the vector database to use",
+                            "rag_vector_db_host": "Hostname or IP for the vector database",
+                            "rag_vector_db_port": "Port for the vector database",
+                            "rag_vector_db_ssl": "Enable HTTPS for vector database"
+                        }
                     },
-                "data_description": {
-                    "rag_vector_db_backend": "Choose which vector database backend to use",
-                    "rag_embedding_backend": "Choose which embedding backend to use",
-                    "rag_llm_backend": "Choose which LLM backend to use",
-                    "rag_selected_language": "Select the UI language",
-                    "rag_vector_db_username": "Optional username for the vector database",
-                    "rag_vector_db_password": "Optional password for the vector database",
-                    "rag_vector_db_name": "Name of the vector database to use",
-                    "rag_vector_db_host": "Hostname or IP for the vector database",
-                    "rag_vector_db_port": "Port for the vector database",
-                    "rag_vector_db_ssl": "Enable HTTPS for vector database",
-                    "rag_embedding_host": "Hostname or IP for embedding API",
-                    "rag_embedding_port": "Port for embedding API",
-                    "rag_embedding_ssl": "Enable HTTPS for embedding backend",
-                    "rag_embedding_api_key": "Optional bearer token for embedding API",
-                    "rag_llm_host": "Hostname or IP for LLM API",
-                    "rag_llm_port": "Port for LLM API",
-                    "rag_llm_ssl": "Enable HTTPS for LLM backend",
-                    "rag_llm_api_key": "Optional bearer token for LLM API"
+                    "embedding": {
+                        "name": "Embeddings",
+                        "data": {
+                            "rag_embedding_host": "Embedding Hostname",
+                            "rag_embedding_port": "Embedding Port",
+                            "rag_embedding_ssl": "Use HTTPS",
+                            "rag_embedding_api_key": "Embedding API Key"
+                        },
+                        "data_description": {
+                            "rag_embedding_host": "Hostname or IP for embedding API",
+                            "rag_embedding_port": "Port for embedding API",
+                            "rag_embedding_ssl": "Enable HTTPS for embedding backend",
+                            "rag_embedding_api_key": "Optional bearer token for embedding API"
+                        }
+                    },
+                    "llm": {
+                        "name": "LLM",
+                        "data": {
+                            "rag_llm_host": "LLM Hostname",
+                            "rag_llm_port": "LLM Port",
+                            "rag_llm_ssl": "Use HTTPS",
+                            "rag_llm_api_key": "LLM API Key"
+                        },
+                        "data_description": {
+                            "rag_llm_host": "Hostname or IP for LLM API",
+                            "rag_llm_port": "Port for LLM API",
+                            "rag_llm_ssl": "Enable HTTPS for LLM backend",
+                            "rag_llm_api_key": "Optional bearer token for LLM API"
+                        }
+                    },
+                    "search": {
+                        "name": "Search",
+                        "data": {
+                            "rag_search_url": "SearXNG base URL"
+                        },
+                        "data_description": {
+                            "rag_search_url": "Enter the base URL, such as http://searxng:8080. Enable JSON under search.formats in SearXNG."
+                        }
+                    }
                 }
             }
         },
@@ -58,6 +96,7 @@
         "abort": {
             "unknown_step": "Unknown configuration step encountered",
             "already_configured": "HA RAGent is already configured",
+            "reconfigure_successful": "HA RAGent backends updated",
             "entry_not_loaded": "Configuration entry is not loaded",
             "unknown_vector_db_backend_type": "Unknown vector database backend type",
             "unknown_embedding_backend_type": "Unknown embedding backend type",
@@ -153,37 +192,65 @@
             "init": {
                 "title": "HA RAGent Options",
                 "description": "Update connection details for the APIs hosting the models.",
-                "data": {
-                    "rag_vector_db_username": "Database Username",
-                    "rag_vector_db_password": "Database Password",
-                    "rag_vector_db_host": "Vector DB Hostname",
-                    "rag_vector_db_port": "Vector DB Port",
-                    "rag_vector_db_ssl": "Use HTTPS",
-                    "rag_vector_db_name": "Database Name",
-                    "rag_embedding_host": "Embedding Hostname",
-                    "rag_embedding_port": "Embedding Port",
-                    "rag_embedding_ssl": "Use HTTPS",
-                    "rag_embedding_api_key": "Embedding API Key",
-                    "rag_llm_host": "LLM Hostname",
-                    "rag_llm_port": "LLM Port",
-                    "rag_llm_ssl": "Use HTTPS",
-                    "rag_llm_api_key": "LLM API Key"
-                },
-                "data_description": {
-                    "rag_vector_db_username": "Optional username for the vector database",
-                    "rag_vector_db_password": "Optional password for the vector database",
-                    "rag_vector_db_name": "Name of the vector database to use",
-                    "rag_vector_db_host": "Hostname or IP for the vector database",
-                    "rag_vector_db_port": "Port for the vector database",
-                    "rag_vector_db_ssl": "Enable HTTPS for vector database",
-                    "rag_embedding_host": "Hostname or IP for embedding API",
-                    "rag_embedding_port": "Port for embedding API",
-                    "rag_embedding_ssl": "Enable HTTPS for embedding backend",
-                    "rag_embedding_api_key": "Optional bearer token for embedding API",
-                    "rag_llm_host": "Hostname or IP for LLM API",
-                    "rag_llm_port": "Port for LLM API",
-                    "rag_llm_ssl": "Enable HTTPS for LLM backend",
-                    "rag_llm_api_key": "Optional bearer token for LLM API"
+                "sections": {
+                    "vector_db": {
+                        "name": "Vector database",
+                        "data": {
+                            "rag_vector_db_username": "Database Username",
+                            "rag_vector_db_password": "Database Password",
+                            "rag_vector_db_host": "Vector DB Hostname",
+                            "rag_vector_db_port": "Vector DB Port",
+                            "rag_vector_db_ssl": "Use HTTPS",
+                            "rag_vector_db_name": "Database Name"
+                        },
+                        "data_description": {
+                            "rag_vector_db_username": "Optional username for the vector database",
+                            "rag_vector_db_password": "Optional password for the vector database",
+                            "rag_vector_db_name": "Name of the vector database to use",
+                            "rag_vector_db_host": "Hostname or IP for the vector database",
+                            "rag_vector_db_port": "Port for the vector database",
+                            "rag_vector_db_ssl": "Enable HTTPS for vector database"
+                        }
+                    },
+                    "embedding": {
+                        "name": "Embeddings",
+                        "data": {
+                            "rag_embedding_host": "Embedding Hostname",
+                            "rag_embedding_port": "Embedding Port",
+                            "rag_embedding_ssl": "Use HTTPS",
+                            "rag_embedding_api_key": "Embedding API Key"
+                        },
+                        "data_description": {
+                            "rag_embedding_host": "Hostname or IP for embedding API",
+                            "rag_embedding_port": "Port for embedding API",
+                            "rag_embedding_ssl": "Enable HTTPS for embedding backend",
+                            "rag_embedding_api_key": "Optional bearer token for embedding API"
+                        }
+                    },
+                    "llm": {
+                        "name": "LLM",
+                        "data": {
+                            "rag_llm_host": "LLM Hostname",
+                            "rag_llm_port": "LLM Port",
+                            "rag_llm_ssl": "Use HTTPS",
+                            "rag_llm_api_key": "LLM API Key"
+                        },
+                        "data_description": {
+                            "rag_llm_host": "Hostname or IP for LLM API",
+                            "rag_llm_port": "Port for LLM API",
+                            "rag_llm_ssl": "Enable HTTPS for LLM backend",
+                            "rag_llm_api_key": "Optional bearer token for LLM API"
+                        }
+                    },
+                    "search": {
+                        "name": "Search",
+                        "data": {
+                            "rag_search_url": "SearXNG base URL"
+                        },
+                        "data_description": {
+                            "rag_search_url": "Enter the base URL, such as http://searxng:8080. Enable JSON under search.formats in SearXNG."
+                        }
+                    }
                 }
             }
         },
@@ -223,6 +290,12 @@
             "options": {
                 "ollama": "Ollama",
                 "openai_compatible": "OpenAI Compatible"
+            }
+        },
+        "rag_search_backend": {
+            "options": {
+                "none": "None",
+                "searxng": "SearXNG"
             }
         },
         "rag_selected_language": {
