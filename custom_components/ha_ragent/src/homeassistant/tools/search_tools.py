@@ -112,8 +112,7 @@ class RAGentSemanticSearchTool(RAGentTool):
                     "Correct the arguments and retry. This is not a no_matches result."
                 ),
             }
-            result_type = getattr(llm, "ToolResult", None)
-            return result_type(data=data, error=True) if result_type else data
+            return self._tool_result(data)
 
     @staticmethod
     def _repair_arguments(arguments: dict[str, Any]) -> dict[str, Any]:

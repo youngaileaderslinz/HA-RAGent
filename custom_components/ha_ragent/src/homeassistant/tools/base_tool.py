@@ -23,7 +23,10 @@ class RAGentTool(llm.Tool):
             id=tool_input.id,
             external=tool_input.external,
         )
-        data = await self._async_call(validated_input)
+        return self._tool_result(await self._async_call(validated_input))
+
+    @staticmethod
+    def _tool_result(data: dict[str, object]) -> llm.ToolResult | dict[str, object]:
         result_type = getattr(llm, "ToolResult", None)
         if result_type is None:
             return data

@@ -1,0 +1,91 @@
+from typing import Any
+
+from aiohttp import ClientError, ClientTimeout
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from yarl import URL
+
+from custom_components.ha_ragent.src.backends.search.base_backend import (
+    ABaseSearchBackend,
+    SearchBackendError,
+)
+from custom_components.ha_ragent.src.const import CONF_SEARCH_URL, TOOL_RESULT_MAX_TEXT
+from custom_components.ha_ragent.src.models.search.search_result import SearchResult
+from custom_components.ha_ragent.src.utils import get_setting_value
+
+
+class SearxngBackend(ABaseSearchBackend):
+    """Search a configured SearXNG instance using its JSON API."""
+
+    _timeout = ClientTimeout(total=10)
+    _max_results = 5
+
+    def __init__(self, hass: HomeAssistant, client_options: dict[str, Any]) -> None:
+        super().__init__(hass, client_options)
+        configured_url = get_setting_value(CONF_SEARCH_URL, client_options) or ""
+        try:
+            base_url = URL(configured_url.strip())
+            if (
+                base_url.scheme not in {"http", "https"}
+                or not base_url.host
+                or base_url.user is not None
+                or base_url.query_string
+                or base_url.fragment
+            ):
+                raise ValueError
+        except ValueError as error:
+            raise SearchBackendError("Enter a valid HTTP or HTTPS base URL for SearXNG.") from error
+        self._search_url = base_url / "search"
+
+    @classmethod
+    async def async_validate_connection(
+        cls, hass: HomeAssistant, client_options: dict[str, Any],
+    ) -> str | None:
+        try:
+            await cls(hass, client_options).async_search("searxng")
+        except SearchBackendError as error:
+            return str(error)
+        return None
+
+    async def async_search(self, query: str) -> list[SearchResult]:
+        session = async_get_clientsession(self._hass)
+        try:
+            async with session.get(
+                self._search_url,
+                params={"q": query, "format": "json"},
+                timeout=self._timeout,
+                allow_redirects=False,
+            ) as response:
+                if response.status == 403:
+                    raise SearchBackendError(
+                        "SearXNG returned HTTP 403. Check access and enable JSON in search.formats."
+                    )
+                if response.status != 200:
+                    raise SearchBackendError(f"SearXNG returned HTTP {response.status}.")
+                payload = await response.json()
+        except (ClientError, TimeoutError, ValueError) as error:
+            raise SearchBackendError("Could not get a JSON response from SearXNG.") from error
+
+        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            raise SearchBackendError("SearXNG returned an invalid search response.")
+
+        results: list[SearchResult] = []
+        for item in payload["results"]:
+            if not isinstance(item, dict):
+                continue
+            url, title, snippet = item.get("url"), item.get("title"), item.get("content")
+            if (
+                not isinstance(url, str)
+                or not url.startswith(("https://", "http://"))
+                or len(url) > TOOL_RESULT_MAX_TEXT
+                or not isinstance(title, str)
+            ):
+                continue
+            results.append(SearchResult(
+                title=title[:200],
+                url=url,
+                snippet=snippet[:500] if isinstance(snippet, str) else "",
+            ))
+            if len(results) == self._max_results:
+                break
+        return results

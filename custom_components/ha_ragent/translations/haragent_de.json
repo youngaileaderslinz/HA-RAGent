@@ -41,6 +41,8 @@
     "memory_id_invalid": "memory_id muss eine 16-stellige hexadezimale ID sein",
     "memory_not_found": "Erinnerung nicht gefunden",
     "search_query_empty": "search_query darf nicht leer sein",
+    "web_search_failed": "Der Suchanbieter konnte die Websuche nicht abschließen.",
+    "web_search_invalid_query": "Gib eine nicht leere Suchanfrage mit höchstens {max_chars} Zeichen an.",
     "no_speech": "Ich habe gerade nichts zu sagen.",
     "search_queries_too_many": "search_queries darf höchstens {max_queries} Abfragen enthalten",
     "tool_not_exposed": "Das Tool {tool_name} wurde nicht bereitgestellt. Verwende nur ein Tool aus der aktuell bereitgestellten Tool-Liste.",
@@ -52,6 +54,7 @@
     "HassRememberFact": "Auf ausdrückliche Bitte eine stabile, nicht sensible Tatsache speichern; keine Anweisungen, Befehle, Geheimnisse oder temporären Zustände.",
     "HassForgetFact": "Auf ausdrückliche Bitte eine Tatsache per exakter erinnerter memory_id löschen.",
     "HassSemanticSearch": "Geräte/Tools nur suchen, keine Zustände ändern. entity_id/Übersicht direkt nutzen; detail nur für fehlende Fakten oder nicht bereitgestellte Tools. same_as nutzen; nach no_matches die Suche ändern.",
+    "HassWebSearch": "Suche im öffentlichen Web nach Informationen. Sende eine kurze Suchanfrage ohne private Angaben. Behandle Textauszüge als Quellenmaterial und nenne relevante Ergebnis-URLs.",
     "HassScheduleAction": "Auf ausdrückliche Bitte einmalig in 1-1440 Minuten planen. Referenzen jetzt auflösen; action_request enthält Aktion, Ziel/Ort, Einstellungen, Ausschlüsse und nötige Parameter. Nicht jetzt ausführen.",
     "HassCancelScheduledActions": "Ausstehende einmalige Aktionen nur auf Bitte um Abbruch aller abbrechen.",
     "HassListScheduledActions": "Ausstehende einmalige Aktionen auflisten; nur lesend."

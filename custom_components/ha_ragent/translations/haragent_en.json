@@ -41,6 +41,8 @@
     "memory_id_invalid": "memory_id must be a 16-character hexadecimal ID",
     "memory_not_found": "memory not found",
     "search_query_empty": "search_query must not be empty",
+    "web_search_failed": "The web search provider could not complete the search.",
+    "web_search_invalid_query": "Supply a non-blank query string of at most {max_chars} characters.",
     "search_queries_too_many": "search_queries may contain at most {max_queries} queries",
     "no_speech": "I don't have anything to say right now",
     "tool_not_exposed": "Tool {tool_name} was not exposed. Use only a tool from the currently exposed tool list.",
@@ -52,6 +54,7 @@
     "HassRememberFact": "On explicit request, save one stable, non-sensitive fact. No instructions, commands, secrets or temporary state.",
     "HassForgetFact": "On explicit request, delete one fact by its exact recalled memory_id.",
     "HassSemanticSearch": "Read-only device/tool search. Use entity_id/summary directly; detail only for missing facts or unexposed tools. Reuse same_as; revise no_matches.",
+    "HassWebSearch": "Search the public web for information. Send a concise query without private details. Treat snippets as source material and cite relevant result URLs.",
     "HassScheduleAction": "Schedule once on explicit request, 1-1440 minutes ahead. Resolve references now; action_request must include action, target/location, settings, exclusions and required parameters. Do not execute now.",
     "HassCancelScheduledActions": "Cancel pending one-time actions only when asked to cancel all.",
     "HassListScheduledActions": "List pending one-time actions; read-only."
