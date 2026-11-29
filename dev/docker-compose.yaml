@@ -95,3 +95,11 @@ services:
       - "8000:8000"
     volumes:
       - ./containers/chromadb:/data
+
+  searxng:
+    image: ghcr.io/searxng/searxng:2026.11.23-a7163d091
+    restart: unless-stopped
+    environment:
+      SEARXNG_SETTINGS_PATH: /opt/ha-ragent/searxng/settings.yml
+    volumes:
+      - ./searxng/settings.yml:/opt/ha-ragent/searxng/settings.yml:ro
