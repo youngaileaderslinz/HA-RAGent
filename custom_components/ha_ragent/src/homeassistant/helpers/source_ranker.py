@@ -199,17 +199,15 @@ class SourceRanker:
         )
 
     @staticmethod
-    def has_textual_overlap(query: object, value: object) -> bool:
-        """Require non-numeric token overlap for numeric locations."""
-        query_tokens = {
-            token for token in SourceRanker.normalize(query).split()
-            if not any(character.isdigit() for character in token)
-        }
-        value_tokens = {
-            token for token in SourceRanker.normalize(value).split()
-            if not any(character.isdigit() for character in token)
-        }
-        return bool(query_tokens & value_tokens)
+    def short_area_name(area: object, floor: object) -> str:
+        """Return the area name without its registered floor prefix or suffix."""
+        area_name = SourceRanker.normalize(area)
+        floor_name = SourceRanker.normalize(floor)
+        if floor_name and area_name.startswith(f"{floor_name} "):
+            return area_name.removeprefix(f"{floor_name} ")
+        if floor_name and area_name.endswith(f" {floor_name}"):
+            return area_name.removesuffix(f" {floor_name}")
+        return ""
 
     @staticmethod
     def _trim_to_confident_keys(

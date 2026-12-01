@@ -7,6 +7,7 @@
     - home assistant
     - ollama
     - mongodb
+    - searxng
 5. Go to "http://localhost:8123" and setup your user
 
 ### 2. Install HACS:

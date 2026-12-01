@@ -181,6 +181,32 @@ class ABaseDbBackend(ABC):
         """Delete and recreate a collection."""
         raise NotImplementedError()
 
+    async def async_replace_collection(
+        self, config_subentry: dict, collection_name: str,
+        embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding],
+        *, id_field: str | None = None,
+    ) -> None:
+        """Replace a collection with a validated, nonempty set of records."""
+        dimension = len(embeddings[0].vector_embedding)
+        if id_field is None:
+            await self.async_reset_collection(config_subentry, collection_name, dimension)
+            await self.async_save_objects(config_subentry, collection_name, embeddings)
+            return
+
+        existing = await self.async_list_objects(type(embeddings[0]), config_subentry, collection_name)
+        incoming_ids = {record.object_to_dict()[id_field] for record in embeddings}
+        obsolete = [getattr(item, id_field) for item in existing if getattr(item, id_field) not in incoming_ids]
+        await self.async_ensure_collection_exists(config_subentry, collection_name, dimension)
+        await self.async_upsert_objects(config_subentry, collection_name, id_field, embeddings)
+        if obsolete:
+            await self.async_delete_objects(config_subentry, collection_name, id_field, obsolete)
+
+    async def async_retrieve_filtered_objects(
+        self, object_type, config_subentry, collection_name, query_embedding, top_k, candidates,
+    ) -> list[ScoredResult] | None:
+        """Search candidates inside the index when the backend supports it."""
+        return None
+
     @abstractmethod
     async def async_cleanup_collection(self, config_subentry: dict, collection_name: str) -> None:
         """Delete all objects in a collection."""

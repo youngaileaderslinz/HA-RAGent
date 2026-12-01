@@ -111,32 +111,27 @@ class MemoryManager:
         entry, config = self._get_entry_and_config()
         if entry is None:
             raise ValueError("The HA-RAGent agent subentry is not available.")
-        embeddings: list[MemoryEmbedding] = []
-        for memory in memories:
-            vector = await entry.embedder_backend.async_embed_text(
-                config, memory.to_embedding_text(entry.translations), input_type="document",
-            )
-            if not vector:
-                raise ValueError("The embedding backend returned an empty memory embedding.")
-            embeddings.append(MemoryEmbedding(memory, vector))
+        max_entries = int(get_setting_value(CONF_MAX_MEMORY_ENTRIES, config))
+        retained = memories
+        if max_entries > 0 and len(memories) > max_entries:
+            retained = sorted(memories, key=lambda item: (item.retrieval_count, item.created_at))[-max_entries:]
+        embeddings = await entry.embedder_backend.async_embed_object(config, retained, entry.translations) if retained else []
+        if len(embeddings) != len(retained):
+            raise ValueError("The embedding backend returned the wrong number of memory embeddings.")
 
         async with self._get_lock():
-            existing_memories = await entry.vector_db_backend.async_list_objects(
-                MemoryEmbedding, config, self.collection_name,
-            )
-            if existing_memories:
-                await entry.vector_db_backend.async_delete_objects(
-                    config, self.collection_name, "id",
-                    [memory.id for memory in existing_memories],
-                )
             if embeddings:
-                await entry.vector_db_backend.async_ensure_collection_exists(
-                    config, self.collection_name, len(embeddings[0].vector_embedding),
+                await entry.vector_db_backend.async_replace_collection(
+                    config, self.collection_name, embeddings, id_field="id",
                 )
-                await entry.vector_db_backend.async_upsert_objects(
-                    config, self.collection_name, "id", embeddings,
+            else:
+                existing_memories = await entry.vector_db_backend.async_list_objects(
+                    MemoryEmbedding, config, self.collection_name,
                 )
-                await self._async_prune_memories(entry, config)
+                if existing_memories:
+                    await entry.vector_db_backend.async_delete_objects(
+                        config, self.collection_name, "id", [memory.id for memory in existing_memories],
+                    )
         return len(memories)
 
     async def _async_prune_memories(self, entry: Any, config: dict[str, Any]) -> None:

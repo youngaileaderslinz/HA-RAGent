@@ -79,7 +79,8 @@ class SourceRetriever:
             )
             return [], lexical
 
-        vector_limit = limit
+        catalog_size = limit
+        eligible = None
         if predicate is not None:
             # Filter before ranking/selection, including matches outside the
             # ordinary vector shortlist. Catalog access is not lexical ranking.
@@ -90,13 +91,23 @@ class SourceRetriever:
                 if failures is not None:
                     failures.extend(catalog_failures)
                 return [], []
-            vector_limit = max(limit, len(catalog))
-        vector, resolved_embedding, failure = await cls._async_retrieve_vector(
-            backend, object_type, options, collection, embedding, vector_limit,
-        )
-        if predicate is not None:
-            vector = [result for result in vector if predicate(result.item)]
-            lexical = [item for item in lexical if predicate(item)]
+            catalog_size = max(limit, len(catalog))
+            eligible = [item for item in catalog if predicate(item)]
+            if not eligible:
+                return [], []
+            if method != RETRIEVAL_METHOD_VECTOR:
+                lexical = eligible
+        target_hits = min(limit, len(eligible)) if eligible is not None else limit
+        vector_limit = limit
+        while True:
+            raw_vector, resolved_embedding, failure = await cls._async_retrieve_vector(
+                backend, object_type, options, collection, embedding, vector_limit, eligible,
+            )
+            vector = raw_vector if predicate is None else [result for result in raw_vector if predicate(result.item)]
+            if len(vector) >= target_hits or len(raw_vector) < vector_limit or vector_limit >= catalog_size:
+                break
+            vector_limit = min(catalog_size, vector_limit * 2)
+        vector = vector[:limit]
         payload: dict[str, object] = {
             "collection": collection,
             "method": method,
@@ -152,6 +163,7 @@ class SourceRetriever:
         collection: str,
         embedding: list[float] | QueryEmbedding,
         limit: int,
+        eligible: list | None = None,
     ) -> tuple[list, list[float] | None, dict[str, str] | None]:
         """Return candidates, the resolved embedding, and an optional failure."""
         if isinstance(embedding, QueryEmbedding):
@@ -163,9 +175,14 @@ class SourceRetriever:
         if not embedding:
             return [], None, {"stage": "embedding", "error": "empty embedding"}
         try:
-            raw_results = await backend.async_retrieve_scored_objects(
-                object_type, options, collection, embedding, limit,
-            )
+            raw_results = None
+            filtered_search = getattr(backend, "async_retrieve_filtered_objects", None)
+            if eligible is not None and filtered_search is not None:
+                raw_results = await filtered_search(object_type, options, collection, embedding, limit, eligible)
+            if raw_results is None:
+                raw_results = await backend.async_retrieve_scored_objects(
+                    object_type, options, collection, embedding, limit,
+                )
         except Exception as err:
             _logger.log_string(logging.WARNING, f"Vector retrieval failed for {collection}: {err}")
             return [], embedding, {"stage": "vector", "error": repr(err)}

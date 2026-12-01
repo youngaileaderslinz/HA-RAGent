@@ -3,49 +3,91 @@
         "step": {
             "user": {
                 "title": "Configure HA RAGent",
-                "description": "Choose which vector database, embedding and LLM backends to use for this integration, then provide connection details (host, port, SSL) for the model APIs.",
+                "description": "Choose the backends and language for this integration.",
                 "data": {
                     "rag_vector_db_backend": "Vector database backend",
                     "rag_embedding_backend": "Embedding backend",
                     "rag_llm_backend": "LLM backend",
-                    "rag_selected_language": "Language",
-
-                    "rag_vector_db_username": "Database Username",
-                    "rag_vector_db_password": "Database Password",
-                    "rag_vector_db_host": "Vector DB Hostname",
-                    "rag_vector_db_port": "Vector DB Port",
-                    "rag_vector_db_ssl": "Use HTTPS",
-                    "rag_vector_db_name": "Database Name",
-
-                    "rag_embedding_host": "Embedding Hostname",
-                    "rag_embedding_port": "Embedding Port",
-                    "rag_embedding_ssl": "Use HTTPS",
-                    "rag_embedding_api_key": "Embedding API Key",
-
-                    "rag_llm_host": "LLM Hostname",
-                    "rag_llm_port": "LLM Port",
-                    "rag_llm_ssl": "Use HTTPS",
-                    "rag_llm_api_key": "LLM API Key"
+                    "rag_search_backend": "Search backend",
+                    "rag_selected_language": "Language"
+                }
+            },
+            "reconfigure": {
+                "title": "Reconfigure HA RAGent backends",
+                "description": "Choose the backends for this integration.",
+                "data": {
+                    "rag_vector_db_backend": "Vector database backend",
+                    "rag_embedding_backend": "Embedding backend",
+                    "rag_llm_backend": "LLM backend",
+                    "rag_search_backend": "Search backend"
+                }
+            },
+            "backend_connections": {
+                "title": "Backend connections",
+                "description": "Enter the connection details for the selected backends.",
+                "sections": {
+                    "vector_db": {
+                        "name": "Vector database",
+                        "data": {
+                            "rag_vector_db_username": "Database Username",
+                            "rag_vector_db_password": "Database Password",
+                            "rag_vector_db_host": "Vector DB Hostname",
+                            "rag_vector_db_port": "Vector DB Port",
+                            "rag_vector_db_ssl": "Use HTTPS",
+                            "rag_vector_db_name": "Database Name"
+                        },
+                        "data_description": {
+                            "rag_vector_db_username": "Optional username for the vector database",
+                            "rag_vector_db_password": "Optional password for the vector database",
+                            "rag_vector_db_name": "Name of the vector database to use",
+                            "rag_vector_db_host": "Hostname or IP for the vector database",
+                            "rag_vector_db_port": "Port for the vector database",
+                            "rag_vector_db_ssl": "Enable HTTPS for vector database"
+                        }
                     },
-                "data_description": {
-                    "rag_vector_db_backend": "Choose which vector database backend to use",
-                    "rag_embedding_backend": "Choose which embedding backend to use",
-                    "rag_llm_backend": "Choose which LLM backend to use",
-                    "rag_selected_language": "Select the UI language",
-                    "rag_vector_db_username": "Optional username for the vector database",
-                    "rag_vector_db_password": "Optional password for the vector database",
-                    "rag_vector_db_name": "Name of the vector database to use",
-                    "rag_vector_db_host": "Hostname or IP for the vector database",
-                    "rag_vector_db_port": "Port for the vector database",
-                    "rag_vector_db_ssl": "Enable HTTPS for vector database",
-                    "rag_embedding_host": "Hostname or IP for embedding API",
-                    "rag_embedding_port": "Port for embedding API",
-                    "rag_embedding_ssl": "Enable HTTPS for embedding backend",
-                    "rag_embedding_api_key": "Optional bearer token for embedding API",
-                    "rag_llm_host": "Hostname or IP for LLM API",
-                    "rag_llm_port": "Port for LLM API",
-                    "rag_llm_ssl": "Enable HTTPS for LLM backend",
-                    "rag_llm_api_key": "Optional bearer token for LLM API"
+                    "embedding": {
+                        "name": "Embeddings",
+                        "data": {
+                            "rag_embedding_host": "Embedding Hostname",
+                            "rag_embedding_port": "Embedding Port",
+                            "rag_embedding_ssl": "Use HTTPS",
+                            "rag_embedding_api_key": "Embedding API Key"
+                        },
+                        "data_description": {
+                            "rag_embedding_host": "Hostname or IP for embedding API",
+                            "rag_embedding_port": "Port for embedding API",
+                            "rag_embedding_ssl": "Enable HTTPS for embedding backend",
+                            "rag_embedding_api_key": "Optional bearer token for embedding API"
+                        }
+                    },
+                    "llm": {
+                        "name": "LLM",
+                        "data": {
+                            "rag_llm_host": "LLM Hostname",
+                            "rag_llm_port": "LLM Port",
+                            "rag_llm_ssl": "Use HTTPS",
+                            "rag_llm_api_key": "LLM API Key"
+                        },
+                        "data_description": {
+                            "rag_llm_host": "Hostname or IP for LLM API",
+                            "rag_llm_port": "Port for LLM API",
+                            "rag_llm_ssl": "Enable HTTPS for LLM backend",
+                            "rag_llm_api_key": "Optional bearer token for LLM API"
+                        }
+                    },
+                    "search": {
+                        "name": "Search",
+                        "data": {
+                            "rag_search_host": "Search Hostname",
+                            "rag_search_port": "Search Port",
+                            "rag_search_ssl": "Use HTTPS"
+                        },
+                        "data_description": {
+                            "rag_search_host": "SearXNG hostname or IP address without a URL scheme or path. Enable JSON under search.formats in SearXNG.",
+                            "rag_search_port": "Port of the SearXNG server (default: 8080)",
+                            "rag_search_ssl": "Enable HTTPS for the search backend"
+                        }
+                    }
                 }
             }
         },
@@ -58,6 +100,7 @@
         "abort": {
             "unknown_step": "Unknown configuration step encountered",
             "already_configured": "HA RAGent is already configured",
+            "reconfigure_successful": "HA RAGent backends updated",
             "entry_not_loaded": "Configuration entry is not loaded",
             "unknown_vector_db_backend_type": "Unknown vector database backend type",
             "unknown_embedding_backend_type": "Unknown embedding backend type",
@@ -87,53 +130,92 @@
                 "model_parameters": {
                     "title": "Configure Model Parameters",
                     "description": "Configure the model parameters and behavior for the AI RAGent.",
-                    "data": {
-                        "llm_hass_api": "LLM Home Assistant API",
-                        "rag_prompt_layout": "Prompt layout",
-                        "rag_rule_prompt": "Rule Prompt",
-                        "rag_state_prompt": "State Prompt",
-                        "rag_retrieval_method": "Retrieval Method",
-                        "rag_allow_auto_embedding": "Allow Auto Embedding",
-                        "rag_allow_questions": "Allow Follow-up Questions",
-                        "rag_enable_model_thinking": "Enable Model Thinking",
-                        "rag_temperature": "Temperature",
-                        "rag_max_tokens": "Maximum Tokens",
-                        "rag_context_length": "Context Length",
-                        "rag_max_tool_call_iterations": "Maximum Tool Call Iterations",
-                        "rag_min_devices_to_extract": "Minimum Devices to Expose",
-                        "rag_max_devices_to_extract": "Maximum Devices to Expose",
-                        "rag_min_tools_to_extract": "Minimum Searched Tools to Expose",
-                        "rag_max_tools_to_extract": "Maximum Searched Tools to Expose",
-                        "rag_min_memories_to_extract": "Minimum Long-Term Memories",
-                        "rag_max_memories_to_extract": "Maximum Long-Term Memories",
-                        "rag_max_memory_entries": "Maximum Memory Entries",
-                        "rag_excluded_tools": "Tools excluded from embedding",
-                        "rag_remember_conversation_num_interactions": "Conversation Memory Interactions",
-                        "rag_remember_conversation_time_minutes": "Conversation Memory Duration (minutes)"
-                        
-                    },
-                    "data_description": {
-                        "rag_prompt_layout": "Split sends current state after history. Combined sends rules and state in one system message before history.",
-                        "rag_rule_prompt": "Stable behavior and instructions sent before conversation history.",
-                        "rag_state_prompt": "Current Home Assistant context sent after history and before the user message.",
-                        "rag_retrieval_method": "Choose how devices and tools are retrieved.",
-                        "rag_allow_auto_embedding": "Automatically embed exposed devices and tools for this AI RAGent during startup and after configuration changes.",
-                        "rag_allow_questions": "Allow the assistant to ask clarification questions and continue the conversation.",
-                        "rag_enable_model_thinking": "Disables thinking of the model in order to speed up response times.",
-                        "rag_temperature": "Sampling temperature: higher = more random, lower = more deterministic",
-                        "rag_max_tokens": "Maximum number of tokens the model may generate per response",
-                        "rag_context_length": "How many past messages to include in the model context window",
-                        "rag_max_tool_call_iterations": "Limit on how many times the agent may call external tools per request",
-                        "rag_min_devices_to_extract": "Minimum number of device candidates to expose when enough candidates are available.",
-                        "rag_max_devices_to_extract": "Hard ceiling for device candidates exposed to the model.",
-                        "rag_min_tools_to_extract": "Minimum number of searched tool candidates to expose when enough candidates are available.",
-                        "rag_max_tools_to_extract": "Hard ceiling for searched tool candidates, the required tools are exposed separately and do not count toward this limit.",
-                        "rag_min_memories_to_extract": "Minimum number of memories to include even when vector confidence is weak.",
-                        "rag_max_memories_to_extract": "Maximum number of memories to include. Set to 0 to disable recall without deleting stored memories.",
-                        "rag_max_memory_entries": "The maximum number of long-term memories to retain.",
-                        "rag_excluded_tools": "Tool names to exclude from embedding. Enter exact tool names (values are case-sensitive).",
-                        "rag_remember_conversation_num_interactions": "Maximum number of past user interactions to keep. Set to 0 to disable this limit.",
-                        "rag_remember_conversation_time_minutes": "Maximum age of conversation history in minutes. Set to 0 to disable this limit. If both limits are 0, conversation history is disabled."
+                    "sections": {
+                        "general": {
+                            "name": "General behavior",
+                            "data": {
+                                "llm_hass_api": "LLM Home Assistant API",
+                                "rag_allow_questions": "Allow Follow-up Questions",
+                                "rag_max_tool_call_iterations": "Maximum Tool Call Iterations"
+                            },
+                            "data_description": {
+                                "rag_allow_questions": "Allow the assistant to ask clarification questions and continue the conversation.",
+                                "rag_max_tool_call_iterations": "Limit on how many times the agent may call external tools per request"
+                            }
+                        },
+                        "prompts": {
+                            "name": "Prompts",
+                            "data": {
+                                "rag_prompt_layout": "Prompt layout",
+                                "rag_rule_prompt": "Rule Prompt",
+                                "rag_state_prompt": "State Prompt"
+                            },
+                            "data_description": {
+                                "rag_prompt_layout": "Split sends current state after history. Combined sends rules and state in one system message before history.",
+                                "rag_rule_prompt": "Stable behavior and instructions sent before conversation history.",
+                                "rag_state_prompt": "Current Home Assistant context sent after history and before the user message."
+                            }
+                        },
+                        "generation": {
+                            "name": "Model generation",
+                            "data": {
+                                "rag_enable_model_thinking": "Enable Model Thinking",
+                                "rag_context_length": "Context Length",
+                                "rag_max_tokens": "Maximum Tokens",
+                                "rag_temperature": "Temperature"
+                            },
+                            "data_description": {
+                                "rag_enable_model_thinking": "Disables thinking of the model in order to speed up response times.",
+                                "rag_context_length": "How many past messages to include in the model context window",
+                                "rag_max_tokens": "Maximum number of tokens the model may generate per response",
+                                "rag_temperature": "Sampling temperature: higher = more random, lower = more deterministic"
+                            }
+                        },
+                        "retrieval": {
+                            "name": "Device and tool retrieval",
+                            "data": {
+                                "rag_allow_auto_embedding": "Allow Auto Embedding",
+                                "rag_retrieval_method": "Retrieval Method",
+                                "rag_excluded_tools": "Tools excluded from embedding",
+                                "rag_min_devices_to_extract": "Minimum Devices to Expose",
+                                "rag_max_devices_to_extract": "Maximum Devices to Expose",
+                                "rag_min_tools_to_extract": "Minimum Searched Tools to Expose",
+                                "rag_max_tools_to_extract": "Maximum Searched Tools to Expose"
+                            },
+                            "data_description": {
+                                "rag_allow_auto_embedding": "Automatically embed exposed devices and tools for this AI RAGent during startup and after configuration changes.",
+                                "rag_retrieval_method": "Choose how devices and tools are retrieved.",
+                                "rag_excluded_tools": "Tool names to exclude from embedding. Enter exact tool names (values are case-sensitive).",
+                                "rag_min_devices_to_extract": "Minimum number of device candidates to expose when enough candidates are available.",
+                                "rag_max_devices_to_extract": "Hard ceiling for device candidates exposed to the model.",
+                                "rag_min_tools_to_extract": "Minimum number of searched tool candidates to expose when enough candidates are available.",
+                                "rag_max_tools_to_extract": "Hard ceiling for searched tool candidates, the required tools are exposed separately and do not count toward this limit."
+                            }
+                        },
+                        "conversation": {
+                            "name": "Conversation history",
+                            "data": {
+                                "rag_remember_conversation_num_interactions": "Conversation Memory Interactions",
+                                "rag_remember_conversation_time_minutes": "Conversation Memory Duration (minutes)"
+                            },
+                            "data_description": {
+                                "rag_remember_conversation_num_interactions": "Maximum number of past user interactions to keep. Set to 0 to disable this limit.",
+                                "rag_remember_conversation_time_minutes": "Maximum age of conversation history in minutes. Set to 0 to disable this limit. If both limits are 0, conversation history is disabled."
+                            }
+                        },
+                        "memory": {
+                            "name": "Long-term memory",
+                            "data": {
+                                "rag_min_memories_to_extract": "Minimum Long-Term Memories",
+                                "rag_max_memories_to_extract": "Maximum Long-Term Memories",
+                                "rag_max_memory_entries": "Maximum Memory Entries"
+                            },
+                            "data_description": {
+                                "rag_min_memories_to_extract": "Minimum number of memories to include even when vector confidence is weak.",
+                                "rag_max_memories_to_extract": "Maximum number of memories to include. Set to 0 to disable recall without deleting stored memories.",
+                                "rag_max_memory_entries": "The maximum number of long-term memories to retain."
+                            }
+                        }
                     }
                 }
             },
@@ -153,37 +235,69 @@
             "init": {
                 "title": "HA RAGent Options",
                 "description": "Update connection details for the APIs hosting the models.",
-                "data": {
-                    "rag_vector_db_username": "Database Username",
-                    "rag_vector_db_password": "Database Password",
-                    "rag_vector_db_host": "Vector DB Hostname",
-                    "rag_vector_db_port": "Vector DB Port",
-                    "rag_vector_db_ssl": "Use HTTPS",
-                    "rag_vector_db_name": "Database Name",
-                    "rag_embedding_host": "Embedding Hostname",
-                    "rag_embedding_port": "Embedding Port",
-                    "rag_embedding_ssl": "Use HTTPS",
-                    "rag_embedding_api_key": "Embedding API Key",
-                    "rag_llm_host": "LLM Hostname",
-                    "rag_llm_port": "LLM Port",
-                    "rag_llm_ssl": "Use HTTPS",
-                    "rag_llm_api_key": "LLM API Key"
-                },
-                "data_description": {
-                    "rag_vector_db_username": "Optional username for the vector database",
-                    "rag_vector_db_password": "Optional password for the vector database",
-                    "rag_vector_db_name": "Name of the vector database to use",
-                    "rag_vector_db_host": "Hostname or IP for the vector database",
-                    "rag_vector_db_port": "Port for the vector database",
-                    "rag_vector_db_ssl": "Enable HTTPS for vector database",
-                    "rag_embedding_host": "Hostname or IP for embedding API",
-                    "rag_embedding_port": "Port for embedding API",
-                    "rag_embedding_ssl": "Enable HTTPS for embedding backend",
-                    "rag_embedding_api_key": "Optional bearer token for embedding API",
-                    "rag_llm_host": "Hostname or IP for LLM API",
-                    "rag_llm_port": "Port for LLM API",
-                    "rag_llm_ssl": "Enable HTTPS for LLM backend",
-                    "rag_llm_api_key": "Optional bearer token for LLM API"
+                "sections": {
+                    "vector_db": {
+                        "name": "Vector database",
+                        "data": {
+                            "rag_vector_db_username": "Database Username",
+                            "rag_vector_db_password": "Database Password",
+                            "rag_vector_db_host": "Vector DB Hostname",
+                            "rag_vector_db_port": "Vector DB Port",
+                            "rag_vector_db_ssl": "Use HTTPS",
+                            "rag_vector_db_name": "Database Name"
+                        },
+                        "data_description": {
+                            "rag_vector_db_username": "Optional username for the vector database",
+                            "rag_vector_db_password": "Optional password for the vector database",
+                            "rag_vector_db_name": "Name of the vector database to use",
+                            "rag_vector_db_host": "Hostname or IP for the vector database",
+                            "rag_vector_db_port": "Port for the vector database",
+                            "rag_vector_db_ssl": "Enable HTTPS for vector database"
+                        }
+                    },
+                    "embedding": {
+                        "name": "Embeddings",
+                        "data": {
+                            "rag_embedding_host": "Embedding Hostname",
+                            "rag_embedding_port": "Embedding Port",
+                            "rag_embedding_ssl": "Use HTTPS",
+                            "rag_embedding_api_key": "Embedding API Key"
+                        },
+                        "data_description": {
+                            "rag_embedding_host": "Hostname or IP for embedding API",
+                            "rag_embedding_port": "Port for embedding API",
+                            "rag_embedding_ssl": "Enable HTTPS for embedding backend",
+                            "rag_embedding_api_key": "Optional bearer token for embedding API"
+                        }
+                    },
+                    "llm": {
+                        "name": "LLM",
+                        "data": {
+                            "rag_llm_host": "LLM Hostname",
+                            "rag_llm_port": "LLM Port",
+                            "rag_llm_ssl": "Use HTTPS",
+                            "rag_llm_api_key": "LLM API Key"
+                        },
+                        "data_description": {
+                            "rag_llm_host": "Hostname or IP for LLM API",
+                            "rag_llm_port": "Port for LLM API",
+                            "rag_llm_ssl": "Enable HTTPS for LLM backend",
+                            "rag_llm_api_key": "Optional bearer token for LLM API"
+                        }
+                    },
+                    "search": {
+                        "name": "Search",
+                        "data": {
+                            "rag_search_host": "Search Hostname",
+                            "rag_search_port": "Search Port",
+                            "rag_search_ssl": "Use HTTPS"
+                        },
+                        "data_description": {
+                            "rag_search_host": "SearXNG hostname or IP address without a URL scheme or path. Enable JSON under search.formats in SearXNG.",
+                            "rag_search_port": "Port of the SearXNG server (default: 8080)",
+                            "rag_search_ssl": "Enable HTTPS for the search backend"
+                        }
+                    }
                 }
             }
         },
@@ -223,6 +337,12 @@
             "options": {
                 "ollama": "Ollama",
                 "openai_compatible": "OpenAI Compatible"
+            }
+        },
+        "rag_search_backend": {
+            "options": {
+                "none": "None",
+                "searxng": "SearXNG"
             }
         },
         "rag_selected_language": {

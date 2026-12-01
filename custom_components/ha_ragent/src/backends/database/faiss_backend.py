@@ -94,8 +94,8 @@ class FaissDbBackend(ABaseDbBackend):
 
     @serialized_storage
     def _collection_has_objects(self, collection_name: str) -> bool:
-        index_path, metadata_path = self._get_paths(collection_name)
-        if collection_name not in self._indices and not (os.path.exists(index_path) and os.path.exists(metadata_path)):
+        _, metadata_path = self._get_paths(collection_name)
+        if collection_name not in self._indices and not os.path.exists(metadata_path):
             return False
         self._load_collection(collection_name)
         return bool(self._metadata[collection_name])
@@ -120,59 +120,67 @@ class FaissDbBackend(ABaseDbBackend):
         """Lazy load or initialize a cosine-similarity index."""
         idx_path, meta_path = self._get_paths(collection_name)
         
-        if collection_name not in self._indices:
-            if os.path.exists(idx_path) and os.path.exists(meta_path):
-                try:
-                    self._indices[collection_name] = faiss.read_index(idx_path)
-                    with open(meta_path, "rb") as f:
-                        self._metadata[collection_name] = pickle.load(f)
-
-                except Exception as e:
-                    _logger.log_string(logging.ERROR, f"Failed to load collection {collection_name}: {e}")
-                    self._indices.pop(collection_name, None)
-                    self._metadata.pop(collection_name, None)
-                    raise
+        if collection_name in self._indices:
+            return
+        records = []
+        dimension = embedding_length
+        if os.path.exists(meta_path):
+            with open(meta_path, "rb") as file:
+                snapshot = pickle.load(file)
+            if isinstance(snapshot, dict):
+                dimension = snapshot["dimension"]
+                records = snapshot["records"]
             else:
-                self._create_empty(collection_name, embedding_length)
+                # Older releases stored records and a separate FAISS index.
+                records = snapshot
+                if records:
+                    dimension = len(records[0]["vector_embedding"])
+                elif os.path.exists(idx_path):
+                    dimension = faiss.read_index(idx_path).d
+        self._indices[collection_name] = self._build_index(dimension, records)
+        self._metadata[collection_name] = records
 
-    def _create_empty(self, collection_name: str, embedding_length: int):
+    @staticmethod
+    def _build_index(embedding_length: int, records: list[dict]):
         # Cosine similarity is inner product over unit-normalized vectors.
-        self._indices[collection_name] = faiss.IndexFlatIP(embedding_length)
-        self._metadata[collection_name] = []
+        index = faiss.IndexFlatIP(embedding_length)
+        if records:
+            vectors = np.asarray([record["vector_embedding"] for record in records], dtype=np.float32)
+            faiss.normalize_L2(vectors)
+            index.add(vectors)
+        return index
 
-    def _save_to_disk(self, collection_name: str):
-        idx_path, _ = self._get_paths(collection_name)
-        faiss.write_index(self._indices[collection_name], idx_path)
-        self._save_metadata_to_disk(collection_name)
-
-    def _save_metadata_to_disk(self, collection_name: str) -> None:
+    def _save_metadata_to_disk(self, collection_name: str, dimension=None, records=None) -> None:
+        if records is None:
+            dimension = self._indices[collection_name].d
+            records = self._metadata[collection_name]
         _, meta_path = self._get_paths(collection_name)
         temporary_path = meta_path + ".tmp"
         try:
             with open(temporary_path, "wb") as f:
-                pickle.dump(self._metadata[collection_name], f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump({"dimension": dimension, "records": records}, f, protocol=pickle.HIGHEST_PROTOCOL)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(temporary_path, meta_path)
         finally:
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)
         self._dirty_metadata.discard(collection_name)
 
+    def _replace_records(self, collection_name: str, dimension: int, records: list[dict]) -> None:
+        index = self._build_index(dimension, records)
+        self._save_metadata_to_disk(collection_name, dimension, records)
+        self._indices[collection_name] = index
+        self._metadata[collection_name] = records
+
     @serialized_storage
     def _save_device_embeddings(self, collection_name: str, device_embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding]):
         if not device_embeddings:
             return
 
-        dim = len(device_embeddings[0].vector_embedding)
-        self._load_collection(collection_name, dim)
-
-        vectors = np.asarray([emb.vector_embedding for emb in device_embeddings], dtype=np.float32)
-        faiss.normalize_L2(vectors)
-        metadatas = [emb.to_dict() for emb in device_embeddings]
-
-        self._indices[collection_name].add(vectors)
-        self._metadata[collection_name].extend(metadatas)
-        
-        self._save_to_disk(collection_name)
+        self._load_collection(collection_name, len(device_embeddings[0].vector_embedding))
+        records = [*self._metadata[collection_name], *(item.to_dict() for item in device_embeddings)]
+        self._replace_records(collection_name, self._indices[collection_name].d, records)
         _logger.log_string(logging.INFO, f"Saved {len(device_embeddings)} embeddings to local FAISS index: {collection_name}")
 
     @serialized_storage
@@ -206,22 +214,27 @@ class FaissDbBackend(ABaseDbBackend):
         
     @serialized_storage
     def _reset_collection(self, collection_name: str, embedding_length: int):
-        self._cleanup_collection(collection_name)
+        self._replace_records(collection_name, embedding_length, [])
 
-        self._create_empty(collection_name, embedding_length)
-        self._save_to_disk(collection_name)
+    @serialized_storage
+    def _replace_collection(self, collection_name: str, embeddings) -> None:
+        self._replace_records(
+            collection_name, len(embeddings[0].vector_embedding),
+            [embedding.to_dict() for embedding in embeddings],
+        )
 
     @serialized_storage
     def _ensure_collection(self, collection_name: str, embedding_length: int):
-        self._load_collection(collection_name, embedding_length)
-        index_path, metadata_path = self._get_paths(collection_name)
-        if not os.path.exists(index_path) or not os.path.exists(metadata_path):
-            self._save_to_disk(collection_name)
+        _, metadata_path = self._get_paths(collection_name)
+        if not os.path.exists(metadata_path):
+            self._replace_records(collection_name, embedding_length, [])
+        else:
+            self._load_collection(collection_name, embedding_length)
 
     @serialized_storage
     def _delete_objects(self, collection_name: str, id_field: str, object_ids: List[str]) -> int:
-        index_path, metadata_path = self._get_paths(collection_name)
-        if collection_name not in self._indices and not (os.path.exists(index_path) and os.path.exists(metadata_path)):
+        _, metadata_path = self._get_paths(collection_name)
+        if collection_name not in self._indices and not os.path.exists(metadata_path):
             return 0
 
         self._load_collection(collection_name)
@@ -233,14 +246,7 @@ class FaissDbBackend(ABaseDbBackend):
             return 0
 
         dimension = self._indices[collection_name].d
-        self._create_empty(collection_name, dimension)
-        if remaining_metadata:
-            vectors = np.asarray([item["vector_embedding"] for item in remaining_metadata], dtype=np.float32)
-            faiss.normalize_L2(vectors)
-            self._indices[collection_name].add(vectors)
-            self._metadata[collection_name] = remaining_metadata
-
-        self._save_to_disk(collection_name)
+        self._replace_records(collection_name, dimension, remaining_metadata)
         return deleted
 
     @serialized_storage
@@ -256,14 +262,7 @@ class FaissDbBackend(ABaseDbBackend):
             item for item in self._metadata[collection_name]
             if item.get(id_field) not in incoming_ids
         ]
-        combined_metadata = [*retained_metadata, *incoming_metadata]
-        vectors = np.asarray([item["vector_embedding"] for item in combined_metadata], dtype=np.float32)
-        faiss.normalize_L2(vectors)
-
-        self._create_empty(collection_name, dimension)
-        self._indices[collection_name].add(vectors)
-        self._metadata[collection_name] = combined_metadata
-        self._save_to_disk(collection_name)
+        self._replace_records(collection_name, dimension, [*retained_metadata, *incoming_metadata])
 
     @serialized_storage
     def _cleanup_collection(self, collection_name: str):
@@ -307,6 +306,10 @@ class FaissDbBackend(ABaseDbBackend):
             await self.hass.async_add_executor_job(self._cleanup_database)
         except Exception as e:
              _logger.log_string(logging.ERROR, f"Error cleaning up database: {e}")
+
+    @invalidates_cache
+    async def async_replace_collection(self, config_subentry, collection_name, embeddings, *, id_field=None) -> None:
+        await self.hass.async_add_executor_job(self._replace_collection, collection_name, embeddings)
 
     @invalidates_cache
     async def async_reset_collection(self, config_subentry: dict, collection_name: str, embedding_length: int) -> None:

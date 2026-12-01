@@ -14,6 +14,7 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_SCHEDULE_ACTION_TOOL_NAME,
     RAGENT_TOOL_NAME_ALIASES,
 )
+from custom_components.ha_ragent.src.models.retrieval.lexical_index import normalize as normalize_lexical_text
 from custom_components.ha_ragent.src.models.retrieval.search_contract import normalized
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
@@ -174,6 +175,9 @@ class ToolHelper:
             tool_metadata.is_area_aware,
             tool_metadata.is_device_class_aware,
         )):
+            return
+        # Entity lists are explicit service targets and must reach validation intact.
+        if "entity_id" in parameters and not isinstance(parameters["entity_id"], str):
             return
         
         is_domain_aware = tool_metadata.is_domain_aware if tool_metadata else False
@@ -381,7 +385,7 @@ class ToolHelper:
             metadata.is_area_aware,
             metadata.is_device_class_aware,
         )):
-            return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
         original_name = args.pop("original_name", None)
         friendly_name = args.pop("friendly_name", None)
         # Some integrations (notably scripts) explicitly declare entity_id.
@@ -397,39 +401,104 @@ class ToolHelper:
             args["name"] = friendly_name
         return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
 
+    @staticmethod
+    def _target_values(value: object) -> set[str]:
+        values = value if isinstance(value, (list, tuple, set)) else (value,)
+        return {normalized(item) for item in values if isinstance(item, str) and item.strip()}
+
+    @classmethod
+    def _matches_target_constraints(cls, args: dict, candidate: dict) -> bool:
+        for field in ("area", "floor", "domain", "device_class"):
+            requested = cls._target_values(args.get(field))
+            candidates = cls._target_values(candidate.get(field))
+            if field in ("area", "floor"):
+                candidates.update(cls._target_values(candidate.get(f"{field}_aliases")))
+            if requested and not requested.intersection(candidates):
+                return False
+        return True
+
+    @classmethod
+    def _mentioned_entity_ids(cls, request_text: str, candidates: list[dict[str, object]]) -> list[str]:
+        """Find literal entity IDs, names and aliases mentioned in the request."""
+        query = normalize_lexical_text(request_text)
+        if not query:
+            return []
+        query = f" {query} "
+        matches = set()
+        for candidate in candidates:
+            entity_id = candidate.get("name")
+            if not isinstance(entity_id, str) or not entity_id:
+                continue
+            names = {
+                normalize_lexical_text(value)
+                for field in ("name", "friendly_name", "aliases")
+                for value in cls._target_values(candidate.get(field))
+            }
+            if any(name and f" {name} " in query for name in names):
+                matches.add(entity_id)
+        return sorted(matches)
+
     def sanitize_tool_call(
         self,
         tool_call: ToolInput,
         candidates: list[dict[str, object]],
+        *,
+        request_text: str = "",
     ) -> ToolInput:
         """Build execution arguments using the internally indexed tool name."""
         tool = self._tools_by_name.get(tool_call.tool_name)
         metadata = self._tool_metadata_index.get(tool_call.tool_name)
         args = self._remove_null_values(dict(tool_call.tool_args))
-        requested = str(args.get("name", args.get("entity_id", "")) or "").casefold()
-        match = next((candidate for candidate in candidates if requested in {
-            str(candidate.get("name", "")).casefold(),
-            str(candidate.get("friendly_name", "")).casefold(),
-            *(str(value).casefold() for value in (candidate.get("aliases") or [])),
-        }), None)
-        if match is not None:
-            args["name"] = match.get("friendly_name") or match.get("name")
-            # An entity_id schema requires the canonical current entity ID,
-            # even when the model supplied its friendly name.
-            if tool and "entity_id" in ((tool.parameters or {}).get("properties", {}) or {}):
-                args["original_name"] = match.get("name")
-            if metadata and metadata.is_domain_aware:
+        properties = (tool.parameters or {}).get("properties", {}) if tool else {}
+        targets_entity_id = isinstance(properties, dict) and "entity_id" in properties
+        is_target_aware = metadata and (
+            metadata.is_domain_aware or metadata.is_area_aware or metadata.is_device_class_aware
+        )
+        if not targets_entity_id and not is_target_aware:
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
+        requested = args.get("entity_id") or args.get("name")
+        if not requested and (targets_entity_id or args.get("friendly_name")):
+            requested = args.get("original_name")
+        if not self._target_values(requested):
+            mentioned = self._mentioned_entity_ids(request_text, candidates)
+            if mentioned:
+                raise ValueError(
+                    f"The request mentions specific devices ({', '.join(mentioned)}). "
+                    "Use exact entity IDs for the requested targets, or ask for clarification."
+                )
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
+        if not isinstance(requested, str):
+            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
+        requested = normalized(requested)
+        exact = [candidate for candidate in candidates if requested in self._target_values(candidate.get("name"))]
+        matches = exact or [
+            candidate for candidate in candidates
+            if requested in self._target_values(candidate.get("friendly_name"))
+            or requested in self._target_values(candidate.get("aliases"))
+        ]
+        matching = [candidate for candidate in matches if self._matches_target_constraints(args, candidate)]
+        if len(matching) == 1:
+            match = matching[0]
+            if targets_entity_id:
+                args.pop("name", None)
+                if is_target_aware:
+                    args.pop("original_name", None)
+                    args.pop("friendly_name", None)
+                args["entity_id"] = match["name"]
+            else:
+                args["name"] = match.get("friendly_name") or match["name"]
+            if metadata and metadata.is_domain_aware and "domain" not in args:
                 domains = match.get("domain") or []
                 args["domain"] = list(domains) if isinstance(domains, (list, tuple)) else [domains]
             if metadata and metadata.is_area_aware:
                 for key in ("area", "floor"):
-                    if match.get(key):
+                    if key not in args and match.get(key):
                         args[key] = match[key]
-            if metadata and metadata.is_device_class_aware:
+            if metadata and metadata.is_device_class_aware and "device_class" not in args:
                 if match.get("device_class"):
                     args["device_class"] = match["device_class"]
-                else:
-                    args.pop("device_class", None)
+        elif exact:
+            raise ValueError("The requested entity and target constraints do not match")
         return self.to_home_assistant_tool_call(
             self._copy_tool_input(tool_call, tool_call.tool_name, args),
         )

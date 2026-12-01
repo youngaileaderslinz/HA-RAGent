@@ -72,15 +72,28 @@ class ConversationRetriever:
             _logger.log_string(logging.ERROR, f"Error retrieving devices from vector DB: {err}")
             return []
 
+        query_areas = DeviceRanker.requested_areas(
+            query, [*lexical, *(result.item for result in scored)], current_floor,
+        ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else set()
+
         def identity(device: Device) -> float:
             return 2.0 * DeviceRanker.device_target_score(query, device)
 
         def location(device: Device) -> float:
+            if query_areas:
+                return float((device.area_name or "").casefold() in query_areas)
             return DeviceRanker.trusted_location_score(device, current_area, current_floor)
 
         def continuity_score(device: Device) -> float:
+            if query_areas and not location(device):
+                return 0.0
             return (continuity.entity_score(device) + continuity.area_score(device)
                     + continuity.ambiguous_entity_score(device))
+
+        def preserve_score(device: Device) -> float:
+            if query_areas and not location(device):
+                return 0.0
+            return continuity.successful_target_score(device)
 
         evidence: dict[str, dict[str, float]] = {}
         ranked = await asyncio.to_thread(
@@ -88,7 +101,7 @@ class ConversationRetriever:
             lambda device: device.id, DeviceRanker.text_parts, candidate_limit,
             metadata_score=lambda device: identity(device) + 0.5 * location(device),
             continuity_score=continuity_score,
-            preserve_score=continuity.successful_target_score,
+            preserve_score=preserve_score,
             trim_confident=False, ranking_evidence=evidence,
             retrieval_method=retrieval_method,
         )
@@ -99,18 +112,12 @@ class ConversationRetriever:
             text_parts=DeviceRanker.text_parts,
             structured_scores={"identity_metadata": identity, "area_floor": location},
             continuity_score=continuity_score,
-            confirmed_score=continuity.successful_target_score,
+            confirmed_score=preserve_score,
             ranking_evidence=evidence,
         )
-        query_areas = {
-            str(device.area_name).casefold() for device in ranked if device.area_name
-            and (SourceRanker.normalize(device.area_name) in SourceRanker.normalize(query)
-                 if not SourceRanker.has_numeric_token(device.area_name)
-                 else SourceRanker.has_textual_overlap(query, device.area_name))
-        }
         return DeviceRanker.select_device_candidates(
             query, ranked, minimum, maximum, confidence, preferred_areas=query_areas,
-            preserve_score=continuity.successful_target_score,
+            preserve_score=preserve_score,
         )
 
     async def async_retrieve_search_devices(
@@ -168,13 +175,6 @@ class ConversationRetriever:
         )
         required_names = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES)
         tools = [tool for tool in tools if tool.name not in required_names]
-        if requested_capability and retrieval_method == RETRIEVAL_METHOD_AUTOMATIC:
-            compatible = [
-                tool for tool in tools
-                if ToolRanker.tool_capability_compatibility(tool, requested_capability) >= 0
-            ]
-            if compatible:
-                tools = compatible
         return tools, scored_tools, ranking_evidence
     
     @staticmethod

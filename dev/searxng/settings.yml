@@ -1,0 +1,28 @@
+use_default_settings:
+  engines:
+    remove:
+      # These Tor engines are not used by the local development setup.
+      - ahmia
+      - torch
+      # The current upstream endpoint returns HTTP 401.
+      - reuters
+
+server:
+  secret_key: "ha-ragent-local-development-only"
+  limiter: false
+
+search:
+  default_lang: en
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 8.0
+
+engines:
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false

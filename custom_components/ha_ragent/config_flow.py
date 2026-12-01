@@ -1,56 +1,73 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any
 
 from homeassistant.config_entries import (
-    ConfigEntriesFlowManager,
+    SOURCE_RECONFIGURE,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
-    ConfigSubentryFlow
-)
-
-from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
-
-from custom_components.ha_ragent.src.const import (
-    BACKEND_VECTOR_DB_TYPE_FAISS,
-    CONF_VECTOR_DB_BACKEND_TYPE,
-    CONF_EMBEDDING_BACKEND_TYPE,
-    CONF_VECTOR_DB_NAME,
-    DOMAIN,
-    CONF_LLM_BACKEND_TYPE,
-    CONF_SELECTED_LANGUAGE,
-    
-    CONF_VECTOR_DB_HOST,
-    CONF_VECTOR_DB_PORT,
-    CONF_VECTOR_DB_SSL,
-    CONF_EMBEDDING_HOST,
-    CONF_EMBEDDING_PORT,
-    CONF_EMBEDDING_SSL,
-    CONF_LLM_HOST,
-    CONF_LLM_PORT,
-    CONF_LLM_SSL,
-    CONFIG_FLOW_VERSION,
-)
-
-from custom_components.ha_ragent.src.homeassistant.option_flow import RagentOptionsFlow
-from custom_components.ha_ragent.src.homeassistant.subentry_flow import RagentSubentryFlowHandler
-
-from custom_components.ha_ragent.src.homeassistant.ui_schemas import (
-    ui_schema_backend_connections,
-    ui_schema_pick_backends
 )
 
 from custom_components.ha_ragent.src.backends.backends import (
-    vector_db_to_class,
     embedding_backend_to_class,
     llm_backend_to_class,
+    search_backend_to_class,
+    vector_db_to_class,
+)
+from custom_components.ha_ragent.src.const import (
+    BACKEND_VECTOR_DB_TYPE_FAISS,
+    CONF_EMBEDDING_API_KEY,
+    CONF_EMBEDDING_BACKEND_TYPE,
+    CONF_EMBEDDING_HOST,
+    CONF_EMBEDDING_PORT,
+    CONF_EMBEDDING_SSL,
+    CONF_LLM_API_KEY,
+    CONF_LLM_BACKEND_TYPE,
+    CONF_LLM_HOST,
+    CONF_LLM_PORT,
+    CONF_LLM_SSL,
+    CONF_SEARCH_BACKEND_TYPE,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
+    CONF_SELECTED_LANGUAGE,
+    CONF_VECTOR_DB_BACKEND_TYPE,
+    CONF_VECTOR_DB_HOST,
+    CONF_VECTOR_DB_NAME,
+    CONF_VECTOR_DB_PASSWORD,
+    CONF_VECTOR_DB_PORT,
+    CONF_VECTOR_DB_SSL,
+    CONF_VECTOR_DB_USERNAME,
+    CONFIG_FLOW_VERSION,
+    DOMAIN,
+)
+from custom_components.ha_ragent.src.homeassistant.option_flow import RagentOptionsFlow
+from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
+from custom_components.ha_ragent.src.homeassistant.subentry_flow import RagentSubentryFlowHandler
+from custom_components.ha_ragent.src.homeassistant.ui_schemas import (
+    flatten_backend_connections,
+    ui_schema_backend_connections,
+    ui_schema_pick_backends,
 )
 from custom_components.ha_ragent.src.utils import get_setting_value, is_valid_host
 
-_logger = logging.getLogger(__name__)
+
+_BACKEND_CONNECTION_FIELDS = {
+    CONF_VECTOR_DB_BACKEND_TYPE: (
+        CONF_VECTOR_DB_HOST, CONF_VECTOR_DB_PORT, CONF_VECTOR_DB_SSL,
+        CONF_VECTOR_DB_USERNAME, CONF_VECTOR_DB_PASSWORD,
+    ),
+    CONF_EMBEDDING_BACKEND_TYPE: (
+        CONF_EMBEDDING_HOST, CONF_EMBEDDING_PORT, CONF_EMBEDDING_SSL, CONF_EMBEDDING_API_KEY,
+    ),
+    CONF_LLM_BACKEND_TYPE: (CONF_LLM_HOST, CONF_LLM_PORT, CONF_LLM_SSL, CONF_LLM_API_KEY),
+    CONF_SEARCH_BACKEND_TYPE: (CONF_SEARCH_HOST, CONF_SEARCH_PORT, CONF_SEARCH_SSL),
+}
+_BACKEND_SELECTION_FIELDS = (*_BACKEND_CONNECTION_FIELDS, CONF_SELECTED_LANGUAGE)
+
 
 class RagentConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = CONFIG_FLOW_VERSION
@@ -58,128 +75,124 @@ class RagentConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         super().__init__()
         self.client_config: dict[str, Any] = {}
-        self.flow_step: str = "init"
 
-    @property
-    def flow_manager(self) -> ConfigEntriesFlowManager:
-        return self.hass.config_entries.flow
-            
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        match self.flow_step:
-            case "init": return await self._init_flow_async()
-            case "configure_backend": return await self._configure_backend_async(user_input)
-            case "connect_to_backend": return await self._connect_to_backend_async(user_input)
-            case _: return self.async_abort(reason="unknown_step") 
-                
-    async def _init_flow_async(self) -> ConfigFlowResult:
-        self.flow_step = "configure_backend"
-        return self.async_show_form(
-            step_id="user",
-            data_schema=ui_schema_pick_backends(),
-            last_step=False
-        )
-            
-    async def _configure_backend_async(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input:
-            self.client_config.update(user_input)
-            self.flow_step = "connect_to_backend"
+        return await self._async_pick_backends("user", user_input)
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            entry = self._get_reconfigure_entry()
+            self.client_config = dict(entry.options)
+            self.client_config.update({key: get_setting_value(key, entry.data) for key in _BACKEND_SELECTION_FIELDS})
+        return await self._async_pick_backends("reconfigure", user_input)
+
+    async def _async_pick_backends(self, step_id: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
+        if user_input is None:
             return self.async_show_form(
-                step_id="user", 
-                data_schema=ui_schema_backend_connections(
-                    vector_db_backend_type=get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config),
-                    embedding_backend_type=get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, self.client_config),
-                    llm_backend_type=get_setting_value(CONF_LLM_BACKEND_TYPE, self.client_config)),
-                last_step=True
+                step_id=step_id,
+                data_schema=ui_schema_pick_backends(options=self.client_config, include_language=step_id == "user"),
+                last_step=False,
             )
-        return self.async_show_form(
-            step_id="user", 
-            data_schema=ui_schema_pick_backends(
-                ventor_db_backend_type=get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config),
-                embedding_backend_type=get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, self.client_config),
-                llm_backend_type=get_setting_value(CONF_LLM_BACKEND_TYPE, self.client_config),
-                selected_language=self.client_config.get(CONF_SELECTED_LANGUAGE)), 
-            last_step=False)
-        
-    async def _connect_to_backend_async(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+
+        for setting, fields in _BACKEND_CONNECTION_FIELDS.items():
+            if setting in user_input and user_input[setting] != get_setting_value(setting, self.client_config):
+                for field in fields:
+                    self.client_config.pop(field, None)
+        self.client_config.update(user_input)
+        return await self.async_step_backend_connections()
+
+    async def async_step_backend_connections(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors = {}
         description_placeholders = {}
-        
-        if user_input:
-            self.client_config.update(user_input)
-            vector_db_hostname = get_setting_value(CONF_VECTOR_DB_HOST, user_input)
-            embedding_hostname = get_setting_value(CONF_EMBEDDING_HOST, user_input)
-            llm_hostname = get_setting_value(CONF_LLM_HOST, user_input)
-            
-            vector_db_is_valid, embedding_is_valid, llm_is_valid = await asyncio.gather(
-                self.hass.async_add_executor_job(
-                    is_valid_host, vector_db_hostname,
-                ) if get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config) != BACKEND_VECTOR_DB_TYPE_FAISS else asyncio.sleep(0, result=True),
-                self.hass.async_add_executor_job(is_valid_host, embedding_hostname),
-                self.hass.async_add_executor_job(is_valid_host, llm_hostname),
-            )
+        settings = self.client_config
+        vector_db_type = get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, settings)
+        embedding_type = get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, settings)
+        llm_type = get_setting_value(CONF_LLM_BACKEND_TYPE, settings)
+        search_type = get_setting_value(CONF_SEARCH_BACKEND_TYPE, settings)
 
-            if not vector_db_is_valid or not embedding_is_valid or not llm_is_valid:
+        if user_input is not None:
+            settings.update(flatten_backend_connections(user_input))
+            host_keys = [CONF_EMBEDDING_HOST, CONF_LLM_HOST]
+            if vector_db_type != BACKEND_VECTOR_DB_TYPE_FAISS:
+                host_keys.append(CONF_VECTOR_DB_HOST)
+            if search_backend_to_class(search_type) is not None:
+                host_keys.append(CONF_SEARCH_HOST)
+            valid_hosts = await asyncio.gather(*(
+                self.hass.async_add_executor_job(is_valid_host, settings[key]) for key in host_keys
+            ))
+
+            if not all(valid_hosts):
                 errors["base"] = "invalid_hostname"
-                description_placeholders["exception"] = "The provided hostname could not be resolved to an IP address."
             else:
-                connect_err = await vector_db_to_class(get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config)).async_validate_connection(self.hass, self.client_config)
-
-                if not connect_err:
-                    connect_err = await embedding_backend_to_class(get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, self.client_config)).async_validate_connection(self.hass, self.client_config)
-                
-                if not connect_err:
-                    connect_err = await llm_backend_to_class(get_setting_value(CONF_LLM_BACKEND_TYPE, self.client_config)).async_validate_connection(self.hass, self.client_config)
-
-                if connect_err:
-                    errors["base"] = "failed_to_connect"
-                    description_placeholders["exception"] = str(connect_err)
+                for backend in (
+                    vector_db_to_class(vector_db_type),
+                    embedding_backend_to_class(embedding_type),
+                    llm_backend_to_class(llm_type),
+                    search_backend_to_class(search_type),
+                ):
+                    if backend is None:
+                        continue
+                    if error := await backend.async_validate_connection(self.hass, settings):
+                        errors["base"] = "failed_to_connect"
+                        description_placeholders["exception"] = str(error)
+                        break
                 else:
-                    return await self._step_finish_async(user_input)
-            
+                    return self._finish_setup()
+
         return self.async_show_form(
-            step_id="user", 
+            step_id="backend_connections",
             data_schema=ui_schema_backend_connections(
-                vector_db_backend_type=get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config),
-                embedding_backend_type=get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, self.client_config),
-                llm_backend_type=get_setting_value(CONF_LLM_BACKEND_TYPE, self.client_config),
-                vector_db_host=get_setting_value(CONF_VECTOR_DB_HOST, self.client_config),
-                vector_db_port=get_setting_value(CONF_VECTOR_DB_PORT, self.client_config),
-                vector_db_ssl=get_setting_value(CONF_VECTOR_DB_SSL, self.client_config),
-                vector_db_name=get_setting_value(CONF_VECTOR_DB_NAME, self.client_config),
-                embedding_host=get_setting_value(CONF_EMBEDDING_HOST, self.client_config),
-                embedding_port=get_setting_value(CONF_EMBEDDING_PORT, self.client_config),
-                embedding_ssl=get_setting_value(CONF_EMBEDDING_SSL, self.client_config),
-                llm_host=get_setting_value(CONF_LLM_HOST, self.client_config),
-                llm_port=get_setting_value(CONF_LLM_PORT, self.client_config),
-                llm_ssl=get_setting_value(CONF_LLM_SSL, self.client_config)),
+                vector_db_backend_type=vector_db_type,
+                embedding_backend_type=embedding_type,
+                llm_backend_type=llm_type,
+                search_backend_type=search_type,
+                vector_db_username=settings.get(CONF_VECTOR_DB_USERNAME),
+                vector_db_password=settings.get(CONF_VECTOR_DB_PASSWORD),
+                vector_db_host=settings.get(CONF_VECTOR_DB_HOST),
+                vector_db_port=settings.get(CONF_VECTOR_DB_PORT),
+                vector_db_ssl=settings.get(CONF_VECTOR_DB_SSL),
+                vector_db_name=settings.get(CONF_VECTOR_DB_NAME),
+                embedding_host=settings.get(CONF_EMBEDDING_HOST),
+                embedding_port=settings.get(CONF_EMBEDDING_PORT),
+                embedding_ssl=settings.get(CONF_EMBEDDING_SSL),
+                embedding_api_key=settings.get(CONF_EMBEDDING_API_KEY),
+                llm_host=settings.get(CONF_LLM_HOST),
+                llm_port=settings.get(CONF_LLM_PORT),
+                llm_ssl=settings.get(CONF_LLM_SSL),
+                llm_api_key=settings.get(CONF_LLM_API_KEY),
+                search_host=settings.get(CONF_SEARCH_HOST),
+                search_port=settings.get(CONF_SEARCH_PORT),
+                search_ssl=settings.get(CONF_SEARCH_SSL),
+            ),
             errors=errors,
             description_placeholders=description_placeholders,
-            last_step=True
+            last_step=True,
         )
-        
-    async def _step_finish_async(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        language = self.client_config[CONF_SELECTED_LANGUAGE]
-        vector_db_backend = get_setting_value(CONF_VECTOR_DB_BACKEND_TYPE, self.client_config)
-        embedding_backend = get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, self.client_config)
-        llm_backend = get_setting_value(CONF_LLM_BACKEND_TYPE, self.client_config)
 
-        title = vector_db_to_class(vector_db_backend).get_name()
-        title += " | " + embedding_backend_to_class(embedding_backend).get_name()
-        title += " | " + llm_backend_to_class(llm_backend).get_name()
-        title += " | Language: " + self.client_config.get(CONF_SELECTED_LANGUAGE, "en") 
+    def _finish_setup(self) -> ConfigFlowResult:
+        data = {
+            key: get_setting_value(key, self.client_config)
+            for key in _BACKEND_SELECTION_FIELDS
+        }
+        if self.source == SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+            if entry.update_listeners:
+                return self.async_update_and_abort(entry, data_updates=data, options=self.client_config)
+            return self.async_update_reload_and_abort(entry, data_updates=data, options=self.client_config)
 
+        title = " | ".join((
+            vector_db_to_class(data[CONF_VECTOR_DB_BACKEND_TYPE]).get_name(),
+            embedding_backend_to_class(data[CONF_EMBEDDING_BACKEND_TYPE]).get_name(),
+            llm_backend_to_class(data[CONF_LLM_BACKEND_TYPE]).get_name(),
+            f"Language: {data[CONF_SELECTED_LANGUAGE]}",
+        ))
         return self.async_create_entry(
             title=title,
             description="A local RAG agent.",
-            data={
-                CONF_SELECTED_LANGUAGE: language,
-                CONF_VECTOR_DB_BACKEND_TYPE: vector_db_backend,
-                CONF_EMBEDDING_BACKEND_TYPE: embedding_backend,
-                CONF_LLM_BACKEND_TYPE: llm_backend
-            },
+            data=data,
             options=self.client_config,
         )
-    
+
     @classmethod
     def async_supports_options_flow(cls, config_entry: RAGentConfigEntry) -> bool:
         return True
@@ -187,7 +200,7 @@ class RagentConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     def async_get_options_flow(config_entry: RAGentConfigEntry) -> OptionsFlow:
         return RagentOptionsFlow()
-    
+
     @classmethod
     def async_get_supported_subentry_types(cls, config_entry: RAGentConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return { "ragent": RagentSubentryFlowHandler }
+        return {"ragent": RagentSubentryFlowHandler}

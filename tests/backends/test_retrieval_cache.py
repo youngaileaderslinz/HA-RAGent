@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from custom_components.ha_ragent import async_remove_entry
 from custom_components.ha_ragent.src.backends.database.faiss_backend import FaissDbBackend
 from custom_components.ha_ragent.src.backends.database.chromadb_backend import ChromaDbBackend
 from custom_components.ha_ragent.src.backends.database.mongodb_backend import MongoDbBackend
@@ -25,6 +26,35 @@ def make_backend(tmp_path):
 
 def record(name="one"):
     return MemoryEmbedding(Memory(name, name, "2026-01-01"), [1.0, 0.0])
+
+
+def test_config_entry_removal_only_cleans_its_subentry_collections():
+    backend = SimpleNamespace(async_cleanup_collection=AsyncMock(), async_cleanup_database=AsyncMock())
+    entry = SimpleNamespace(vector_db_backend=backend, subentries={"mine": SimpleNamespace(data={})})
+
+    asyncio.run(async_remove_entry(None, entry))
+
+    assert {call.args[1] for call in backend.async_cleanup_collection.await_args_list} == {
+        "devices_mine", "tools_mine", "memories_mine",
+    }
+    backend.async_cleanup_database.assert_not_awaited()
+
+
+def test_faiss_failed_replacement_preserves_committed_data(tmp_path):
+    async def run():
+        _, db = make_backend(tmp_path)
+        await db.async_save_objects({}, "memories", [record("old")])
+        replacement = MemoryEmbedding(Memory("new", "new", "2026-01-01"), [0.0, 1.0])
+        with patch.object(db, "_save_metadata_to_disk", side_effect=OSError("Write failed")):
+            with pytest.raises(OSError, match="Write failed"):
+                await db.async_replace_collection({}, "memories", [replacement], id_field="id")
+
+        _, reopened = make_backend(tmp_path)
+        for backend in (db, reopened):
+            results = await backend.async_retrieve_scored_objects(MemoryEmbedding, {}, "memories", [1.0, 0.0])
+            assert [(item.item.id, item.score) for item in results] == [("old", 1.0)]
+
+    asyncio.run(run())
 
 
 def test_cache_tracks_save_upsert_delete_reset_and_cleanup(tmp_path):

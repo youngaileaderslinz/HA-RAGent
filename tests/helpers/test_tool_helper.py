@@ -10,6 +10,58 @@ from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 
+def test_sanitizer_keeps_explicit_room_with_duplicate_device_names() -> None:
+    tool = LlmTool("HassTurnOn", "", metadata=ToolMetadata(is_area_aware=True))
+    helper = ToolHelper(Mock(), [tool])
+    call = tool_helper_module.ToolInput(
+        tool_name=tool.name, tool_args={"name": "Desk Lamp", "area": "Bedroom"},
+    )
+    candidates = [
+        {"name": "light.office_desk", "friendly_name": "Desk Lamp", "area": "Office", "floor": "Ground"},
+        {"name": "light.bedroom_desk", "friendly_name": "Desk Lamp", "area": "Bedroom", "floor": "Upper"},
+    ]
+
+    assert helper.sanitize_tool_call(call, candidates).tool_args == {
+        "name": "Desk Lamp", "area": "Bedroom", "floor": "Upper",
+    }
+
+
+def test_sanitizer_keeps_canonical_id_for_entity_id_schema() -> None:
+    tool = LlmTool("VendorAction", "", metadata=ToolMetadata(is_area_aware=True),
+                   parameters={"properties": {"entity_id": {}, "area": {}}})
+    helper = ToolHelper(Mock(), [tool])
+    call = tool_helper_module.ToolInput(
+        tool_name=tool.name,
+        tool_args={"name": "Desk Lamp", "original_name": "Desk Lamp", "area": "Bedroom"},
+    )
+
+    result = helper.sanitize_tool_call(call, [
+        {"name": "light.bedroom_desk", "friendly_name": "Desk Lamp", "area": "Bedroom"},
+    ])
+
+    assert result.tool_args == {"entity_id": "light.bedroom_desk", "area": "Bedroom"}
+
+
+def test_sanitizer_preserves_explicit_entity_id_list_for_exclusion_request() -> None:
+    tool = LlmTool(
+        "VendorAction", "",
+        metadata=ToolMetadata(is_domain_aware=True),
+        parameters={"properties": {"entity_id": {"type": "array"}, "domain": {}}},
+    )
+    helper = ToolHelper(Mock(), [tool])
+    arguments = {"entity_id": ["fan.ceiling", "fan.desk"], "domain": ["fan"]}
+    response = f'```homeassistant\n{json.dumps({"tool": tool.name, "arguments": arguments})}\n```'
+    [call] = helper.parse_tool_calls(response)
+
+    sanitized = helper.sanitize_tool_call(
+        call,
+        [{"name": "fan.tower", "friendly_name": "Tower Fan"}],
+        request_text="Turn on all fans except the tower fan.",
+    )
+
+    assert sanitized.tool_args == arguments
+
+
 def test_parse_current_home_assistant_tool_result(monkeypatch) -> None:
     @dataclass
     class ToolResult:

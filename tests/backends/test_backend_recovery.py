@@ -364,14 +364,18 @@ def test_openai_does_not_replay_and_closes_failed_stream(backoff):
                 backend = OpenAiLlmBackend(SimpleNamespace(), {})
                 backend._client = client
                 emitted = []
-                with pytest.raises(httpx.ReadError):
+                # SDK versions may wrap the transport error in APIConnectionError.
+                with pytest.raises((httpx.ReadError, APIConnectionError)) as failure:
                     async for chunk in backend.async_send_chat_request(CONFIG, MESSAGES, []):
                         emitted.append(chunk)
+                if isinstance(failure.value, APIConnectionError):
+                    assert isinstance(failure.value.__cause__, httpx.ReadError)
                 assert emitted == ["partial"]
                 assert response_stream.closed
 
     asyncio.run(run())
     assert len(attempts) == 1
+    backoff.assert_not_awaited()
 
 
 @pytest.mark.parametrize("prefix", [[], [{"message": {"content": "partial"}}]])

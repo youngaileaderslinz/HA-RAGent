@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from contextlib import aclosing
+from dataclasses import replace
 from inspect import signature
 import json
 import logging
@@ -14,6 +16,7 @@ from custom_components.ha_ragent.src.logging.timing_logger import TimingLogger
 from homeassistant.components.conversation import ConversationInput, ConversationResult, ConversationEntity
 from homeassistant.components.conversation.models import AbstractConversationAgent
 from homeassistant.components import conversation
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.const import CONF_LLM_HASS_API
@@ -35,6 +38,7 @@ from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage
 from custom_components.ha_ragent.src.models.embedding.memory import Memory
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
+from custom_components.ha_ragent.src.models.retrieval.turn_context import TurnContext
 
 from custom_components.ha_ragent.src.homeassistant.ragent_entity import RAGentEntity
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
@@ -53,6 +57,7 @@ from custom_components.ha_ragent.src.const import (
     CONF_MAX_TOOLS_TO_EXTRACT,
     CONF_MIN_MEMORIES_TO_EXTRACT,
     CONF_MAX_MEMORIES_TO_EXTRACT,
+    CONF_EMBEDDING_MODEL,
     CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
     CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
     CONF_RULE_PROMPT,
@@ -65,10 +70,13 @@ from custom_components.ha_ragent.src.const import (
     CONF_ALLOW_QUESTIONS,
     RAGENT_SCHEDULED_REQUEST_PREFIX,
     RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES,
+    RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
+    RAGENT_WEB_SEARCH_TOOL_NAME,
     RETRIEVAL_METHOD_LEXICAL,
     TRACE,
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
     TRANSLATION_PROMPT_SEARCH_STALLED,
+    TRANSLATION_PROMPT_WEB_SEARCH,
     TRANSLATION_PROMPT_PERSONA,
     TRANSLATION_PROMPT_AREAS,
     TRANSLATION_PROMPT_DEVICES,
@@ -99,6 +107,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
     def __init__(self, hass: HomeAssistant, entry: RAGentConfigEntry, subentry: ConfigSubentry) -> None:
         super().__init__(hass, entry, subentry)
+        self._history_embeddings: OrderedDict[tuple[str | None, str], list[float]] = OrderedDict()
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to Home Assistant."""
@@ -146,26 +155,52 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         current_vector: list[float] = []
         vectors: dict[str, list[float]] = {}
         if contexts and SourceRetriever.retrieval_method(self.runtime_options) != RETRIEVAL_METHOD_LEXICAL:
-            current_vector = await query_embedding.get() if query_embedding else []
-            embedded = await asyncio.gather(*(
-                self._async_embed_retrieval_text(
-                    HistoryRetriever.build_retrieval_text(
-                        context.to_embedding_text(self.entry.translations),
-                    )
+            if query_embedding is not None:
+                current_vector, vectors = await asyncio.gather(
+                    query_embedding.get(), self._async_embed_history(contexts),
                 )
-                for context in contexts
-            ))
-            vectors = {
-                context.key: vector
-                for context, vector in zip(contexts, embedded)
-                if vector
-            }
+            else:
+                vectors = await self._async_embed_history(contexts)
         selected = HistoryRetriever.select_history_contexts(
             contexts, vectors, current_vector,
             max_age_seconds=remember_time * 60 if remember_time > 0 else float("inf"),
             limit=remember_num if remember_num > 0 else len(contexts),
         )
         return HistoryRetriever.build_continuity_context(selected)
+
+    async def _async_embed_history(self, contexts: list[TurnContext]) -> dict[str, list[float]]:
+        config = dict(self.subentry.data)
+        model = get_setting_value(CONF_EMBEDDING_MODEL, config)
+        keys = {
+            context.key: (
+                model,
+                HistoryRetriever.build_retrieval_text(context.to_embedding_text(self.entry.translations)),
+            )
+            for context in contexts
+        }
+        cache = self._history_embeddings
+        vectors = {}
+        missing = []
+        for key in dict.fromkeys(keys.values()):
+            if key in cache:
+                cache.move_to_end(key)
+                vectors[key] = cache[key]
+            else:
+                missing.append(key)
+        if missing:
+            try:
+                embedded = await self.entry.embedder_backend.async_embed_texts(config, [text for _, text in missing])
+                if len(embedded) != len(missing):
+                    raise ValueError("Embedding backend returned the wrong number of history vectors")
+                for key, vector in zip(missing, embedded):
+                    if vector:
+                        cache[key] = vectors[key] = vector
+                        cache.move_to_end(key)
+                while len(cache) > 128:
+                    cache.popitem(last=False)
+            except Exception as err:
+                _logger.log_string(logging.WARNING, f"Error embedding conversation history: {err}")
+        return {turn_key: vectors[key] for turn_key, key in keys.items() if key in vectors}
 
     async def _async_render_prompts(
         self,
@@ -175,11 +210,15 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         floor_name: str | None,
         is_scheduled_request: bool = False,
         scheduled_context: ScheduledContext | None = None,
+        web_search_enabled: bool = False,
     ) -> tuple[str, str] | None:
         """Render stable rules and the current Home Assistant state separately."""
         try:
             rule_template = get_setting_value(CONF_RULE_PROMPT, self.runtime_options)
             state_template = get_setting_value(CONF_STATE_PROMPT, self.runtime_options)
+            if not web_search_enabled:
+                rule_template = rule_template.replace("<web_search_prompt>", "")
+                state_template = state_template.replace("<web_search_prompt>", "")
             context = {
                 "device_list": devices,
                 "memory_list": memories,
@@ -187,6 +226,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 "area_name": area_name,
                 "floor_name": floor_name,
                 "max_retries": get_setting_value(CONF_MAX_TOOL_CALL_ITERATIONS, self.runtime_options),
+                "web_search_enabled": web_search_enabled,
             }
             rule_prompt = Template(
                 self.build_base_prompt_template(self.entry.translations, rule_template), self.hass
@@ -280,6 +320,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         max_tool_call_iterations = get_setting_value(CONF_MAX_TOOL_CALL_ITERATIONS, self.runtime_options)
         tool_helper = ToolHelper(self.hass, tool_list)
         exposed_tool_names = {tool.name for tool in tool_list}
+        web_search_available = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME] in exposed_tool_names
 
         formatted_index = 0
         formatted_messages: list[ChatMessage] = []
@@ -301,6 +342,23 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 )
             )
             formatted_index = len(history_manager.message_history)
+
+            if idx == 0 and web_search_available:
+                previous_users = [index for index, message in enumerate(formatted_messages[:-1])
+                                  if message["role"] == "user"]
+                if previous_users:
+                    previous_turn = previous_users[-1]
+                    if any(
+                        message["role"] == "tool"
+                        and message.get("tool_name") == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+                        for message in formatted_messages[previous_turn:-1]
+                    ):
+                        # Keep the latest web exchange after the state snapshot.
+                        # Otherwise a backend's user-context block can make
+                        # "the first one" refer to a device instead of a source.
+                        for index in range(len(formatted_messages) - 2, previous_turn, -1):
+                            if formatted_messages[index]["role"] == "system":
+                                formatted_messages.insert(previous_turn, formatted_messages.pop(index))
 
             tool_calls_in_iteration = []
             executed_signatures_in_iteration: set[str] = set()
@@ -326,7 +384,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     dict(self.subentry.data),
                     request_messages,
                     request_tools,
-                ))
+                ), omit_links=web_search_available)
                 async with aclosing(response_stream.async_deltas()) as deltas:
                     if hasattr(chat_log, "async_add_delta_content_stream"):
                         async for _ in chat_log.async_add_delta_content_stream(user_input.agent_id, deltas):
@@ -362,6 +420,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 for tool_call in tool_calls_in_iteration:
                     tool_name = tool_call.tool_name
                     is_search_tool = tool_helper.is_semantic_search_tool(tool_name)
+                    is_web_search = tool_name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
                     call_signature = tool_helper.tool_call_signature(tool_call)
                     timing_logger.log_timed_string(logging.DEBUG, f"Processing tool call: {call_signature}")
 
@@ -423,7 +482,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                         try:
                             is_custom_api = isinstance(llm_api, RAGentAugmentedAPIInstance)
                             is_custom_search_tool = tool_helper.is_scheduled_action_tool(tool_name)
-                            sanitized_tool_call = tool_helper.sanitize_tool_call(tool_call, active_candidate_context)
+                            sanitized_tool_call = tool_helper.sanitize_tool_call(
+                                tool_call, active_candidate_context,
+                                request_text=getattr(user_input, "text", request_query),
+                            )
                             
                             if is_custom_api and is_custom_search_tool:
                                 llm_api.set_scheduling_context(request_query, formatted_messages, active_candidate_context, continuity)
@@ -445,8 +507,9 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                     iteration_progress = True
                             elif tool_succeeded:
                                 iteration_progress = True
-                                completed_search_signatures.clear()
-                                seen_search_results.clear()
+                                if not is_web_search:
+                                    completed_search_signatures.clear()
+                                    seen_search_results.clear()
 
                             if tool_succeeded and is_search_tool:
                                 compact_search = "status" in parsed_tool_result
@@ -509,7 +572,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                         active_candidate_context = tool_helper.merge_candidates(active_candidate_context, discovered_candidates)
                                         if is_custom_api:
                                             llm_api.refresh_search_candidates(active_candidate_context)
-                            elif tool_succeeded:
+                            elif tool_succeeded and not is_web_search:
                                 if is_custom_api:
                                     llm_api.refresh_search_candidates(active_candidate_context, invalidate_results=True)
                                 tool_calls_overall.append((tool_call, parsed_tool_result))
@@ -725,13 +788,16 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
                 device_list = []
                 for device in retrieved_devices:
+                    if not async_should_expose(self.hass, "conversation", device.id):
+                        continue
                     st = self.hass.states.get(device.id)
                     if st is None:
                         continue
 
-                    device.state = st.state
-                    device.attributes = Device.clean_attributes(device.domain, st.attributes)
-                    device_list.append(device)
+                    device_list.append(replace(
+                        device, state=st.state,
+                        attributes=Device.clean_attributes(device.domain, st.attributes),
+                    ))
 
                 candidate_context = self._candidate_context_from_devices(device_list)
                 _logger.log_payload("conversation.prompt_context",
@@ -754,6 +820,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     floor_name=current_floor_name,
                     is_scheduled_request=is_scheduled_request,
                     scheduled_context=scheduled_context,
+                    web_search_enabled=any(
+                        tool.name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+                        for tool in retrieved_tools
+                    ),
                 )
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Rule and state prompt rendering")
 
@@ -827,4 +897,5 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         prompt_template = prompt_template.replace("<devices_prompt>", translations.prompt(TRANSLATION_PROMPT_DEVICES))
         prompt_template = prompt_template.replace("<memories_context_prompt>", translations.prompt(TRANSLATION_PROMPT_MEMORIES))
         prompt_template = prompt_template.replace("<instruction_prompt>", translations.prompt(TRANSLATION_PROMPT_INSTRUCTIONS))
+        prompt_template = prompt_template.replace("<web_search_prompt>", translations.prompt(TRANSLATION_PROMPT_WEB_SEARCH))
         return prompt_template

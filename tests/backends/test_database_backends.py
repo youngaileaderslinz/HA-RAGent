@@ -452,6 +452,13 @@ async def _async_test_memory_lifecycle(
         MemoryEmbedding, config, collection_name
     ) == [second]
 
+    updated_second = Memory(second.id, "The reading lamp is in the study.", second.created_at)
+    await backend.async_replace_collection(
+        config, collection_name,
+        [MemoryEmbedding(updated_second, [0.0, 1.0, 0.0])], id_field="id",
+    )
+    assert await backend.async_list_objects(MemoryEmbedding, config, collection_name) == [updated_second]
+
 
 async def _async_test_backend_lifecycle(
     database_case: DatabaseCase,
