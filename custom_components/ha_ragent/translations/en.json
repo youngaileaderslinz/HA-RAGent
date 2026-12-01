@@ -126,53 +126,92 @@
                 "model_parameters": {
                     "title": "Configure Model Parameters",
                     "description": "Configure the model parameters and behavior for the AI RAGent.",
-                    "data": {
-                        "llm_hass_api": "LLM Home Assistant API",
-                        "rag_prompt_layout": "Prompt layout",
-                        "rag_rule_prompt": "Rule Prompt",
-                        "rag_state_prompt": "State Prompt",
-                        "rag_retrieval_method": "Retrieval Method",
-                        "rag_allow_auto_embedding": "Allow Auto Embedding",
-                        "rag_allow_questions": "Allow Follow-up Questions",
-                        "rag_enable_model_thinking": "Enable Model Thinking",
-                        "rag_temperature": "Temperature",
-                        "rag_max_tokens": "Maximum Tokens",
-                        "rag_context_length": "Context Length",
-                        "rag_max_tool_call_iterations": "Maximum Tool Call Iterations",
-                        "rag_min_devices_to_extract": "Minimum Devices to Expose",
-                        "rag_max_devices_to_extract": "Maximum Devices to Expose",
-                        "rag_min_tools_to_extract": "Minimum Searched Tools to Expose",
-                        "rag_max_tools_to_extract": "Maximum Searched Tools to Expose",
-                        "rag_min_memories_to_extract": "Minimum Long-Term Memories",
-                        "rag_max_memories_to_extract": "Maximum Long-Term Memories",
-                        "rag_max_memory_entries": "Maximum Memory Entries",
-                        "rag_excluded_tools": "Tools excluded from embedding",
-                        "rag_remember_conversation_num_interactions": "Conversation Memory Interactions",
-                        "rag_remember_conversation_time_minutes": "Conversation Memory Duration (minutes)"
-                        
-                    },
-                    "data_description": {
-                        "rag_prompt_layout": "Split sends current state after history. Combined sends rules and state in one system message before history.",
-                        "rag_rule_prompt": "Stable behavior and instructions sent before conversation history.",
-                        "rag_state_prompt": "Current Home Assistant context sent after history and before the user message.",
-                        "rag_retrieval_method": "Choose how devices and tools are retrieved.",
-                        "rag_allow_auto_embedding": "Automatically embed exposed devices and tools for this AI RAGent during startup and after configuration changes.",
-                        "rag_allow_questions": "Allow the assistant to ask clarification questions and continue the conversation.",
-                        "rag_enable_model_thinking": "Disables thinking of the model in order to speed up response times.",
-                        "rag_temperature": "Sampling temperature: higher = more random, lower = more deterministic",
-                        "rag_max_tokens": "Maximum number of tokens the model may generate per response",
-                        "rag_context_length": "How many past messages to include in the model context window",
-                        "rag_max_tool_call_iterations": "Limit on how many times the agent may call external tools per request",
-                        "rag_min_devices_to_extract": "Minimum number of device candidates to expose when enough candidates are available.",
-                        "rag_max_devices_to_extract": "Hard ceiling for device candidates exposed to the model.",
-                        "rag_min_tools_to_extract": "Minimum number of searched tool candidates to expose when enough candidates are available.",
-                        "rag_max_tools_to_extract": "Hard ceiling for searched tool candidates, the required tools are exposed separately and do not count toward this limit.",
-                        "rag_min_memories_to_extract": "Minimum number of memories to include even when vector confidence is weak.",
-                        "rag_max_memories_to_extract": "Maximum number of memories to include. Set to 0 to disable recall without deleting stored memories.",
-                        "rag_max_memory_entries": "The maximum number of long-term memories to retain.",
-                        "rag_excluded_tools": "Tool names to exclude from embedding. Enter exact tool names (values are case-sensitive).",
-                        "rag_remember_conversation_num_interactions": "Maximum number of past user interactions to keep. Set to 0 to disable this limit.",
-                        "rag_remember_conversation_time_minutes": "Maximum age of conversation history in minutes. Set to 0 to disable this limit. If both limits are 0, conversation history is disabled."
+                    "sections": {
+                        "general": {
+                            "name": "General behavior",
+                            "data": {
+                                "llm_hass_api": "LLM Home Assistant API",
+                                "rag_allow_questions": "Allow Follow-up Questions",
+                                "rag_max_tool_call_iterations": "Maximum Tool Call Iterations"
+                            },
+                            "data_description": {
+                                "rag_allow_questions": "Allow the assistant to ask clarification questions and continue the conversation.",
+                                "rag_max_tool_call_iterations": "Limit on how many times the agent may call external tools per request"
+                            }
+                        },
+                        "prompts": {
+                            "name": "Prompts",
+                            "data": {
+                                "rag_prompt_layout": "Prompt layout",
+                                "rag_rule_prompt": "Rule Prompt",
+                                "rag_state_prompt": "State Prompt"
+                            },
+                            "data_description": {
+                                "rag_prompt_layout": "Split sends current state after history. Combined sends rules and state in one system message before history.",
+                                "rag_rule_prompt": "Stable behavior and instructions sent before conversation history.",
+                                "rag_state_prompt": "Current Home Assistant context sent after history and before the user message."
+                            }
+                        },
+                        "generation": {
+                            "name": "Model generation",
+                            "data": {
+                                "rag_enable_model_thinking": "Enable Model Thinking",
+                                "rag_context_length": "Context Length",
+                                "rag_max_tokens": "Maximum Tokens",
+                                "rag_temperature": "Temperature"
+                            },
+                            "data_description": {
+                                "rag_enable_model_thinking": "Disables thinking of the model in order to speed up response times.",
+                                "rag_context_length": "How many past messages to include in the model context window",
+                                "rag_max_tokens": "Maximum number of tokens the model may generate per response",
+                                "rag_temperature": "Sampling temperature: higher = more random, lower = more deterministic"
+                            }
+                        },
+                        "retrieval": {
+                            "name": "Device and tool retrieval",
+                            "data": {
+                                "rag_allow_auto_embedding": "Allow Auto Embedding",
+                                "rag_retrieval_method": "Retrieval Method",
+                                "rag_excluded_tools": "Tools excluded from embedding",
+                                "rag_min_devices_to_extract": "Minimum Devices to Expose",
+                                "rag_max_devices_to_extract": "Maximum Devices to Expose",
+                                "rag_min_tools_to_extract": "Minimum Searched Tools to Expose",
+                                "rag_max_tools_to_extract": "Maximum Searched Tools to Expose"
+                            },
+                            "data_description": {
+                                "rag_allow_auto_embedding": "Automatically embed exposed devices and tools for this AI RAGent during startup and after configuration changes.",
+                                "rag_retrieval_method": "Choose how devices and tools are retrieved.",
+                                "rag_excluded_tools": "Tool names to exclude from embedding. Enter exact tool names (values are case-sensitive).",
+                                "rag_min_devices_to_extract": "Minimum number of device candidates to expose when enough candidates are available.",
+                                "rag_max_devices_to_extract": "Hard ceiling for device candidates exposed to the model.",
+                                "rag_min_tools_to_extract": "Minimum number of searched tool candidates to expose when enough candidates are available.",
+                                "rag_max_tools_to_extract": "Hard ceiling for searched tool candidates, the required tools are exposed separately and do not count toward this limit."
+                            }
+                        },
+                        "conversation": {
+                            "name": "Conversation history",
+                            "data": {
+                                "rag_remember_conversation_num_interactions": "Conversation Memory Interactions",
+                                "rag_remember_conversation_time_minutes": "Conversation Memory Duration (minutes)"
+                            },
+                            "data_description": {
+                                "rag_remember_conversation_num_interactions": "Maximum number of past user interactions to keep. Set to 0 to disable this limit.",
+                                "rag_remember_conversation_time_minutes": "Maximum age of conversation history in minutes. Set to 0 to disable this limit. If both limits are 0, conversation history is disabled."
+                            }
+                        },
+                        "memory": {
+                            "name": "Long-term memory",
+                            "data": {
+                                "rag_min_memories_to_extract": "Minimum Long-Term Memories",
+                                "rag_max_memories_to_extract": "Maximum Long-Term Memories",
+                                "rag_max_memory_entries": "Maximum Memory Entries"
+                            },
+                            "data_description": {
+                                "rag_min_memories_to_extract": "Minimum number of memories to include even when vector confidence is weak.",
+                                "rag_max_memories_to_extract": "Maximum number of memories to include. Set to 0 to disable recall without deleting stored memories.",
+                                "rag_max_memory_entries": "The maximum number of long-term memories to retain."
+                            }
+                        }
                     }
                 }
             },

@@ -126,52 +126,92 @@
                 "model_parameters": {
                     "title": "Modellparameter konfigurieren",
                     "description": "Konfigurieren Sie die Modellparameter und das Verhalten des KI-RAGent.",
-                    "data": {
-                        "llm_hass_api": "LLM-Home-Assistant-API",
-                        "rag_prompt_layout": "Prompt-Anordnung",
-                        "rag_rule_prompt": "Regel-Prompt",
-                        "rag_state_prompt": "Zustands-Prompt",
-                        "rag_retrieval_method": "Abrufmethode",
-                        "rag_allow_auto_embedding": "Automatisches Embedding erlauben",
-                        "rag_allow_questions": "Rückfragen erlauben",
-                        "rag_enable_model_thinking": "Modelldenken aktivieren",
-                        "rag_temperature": "Temperatur",
-                        "rag_max_tokens": "Maximale Tokens",
-                        "rag_context_length": "Kontextlänge",
-                        "rag_max_tool_call_iterations": "Maximale Tool-Call-Iterationen",
-                        "rag_min_devices_to_extract": "Mindestanzahl bereitzustellender Geräte",
-                        "rag_max_devices_to_extract": "Maximale Anzahl bereitzustellender Geräte",
-                        "rag_min_tools_to_extract": "Mindestanzahl bereitzustellender Such-Tools",
-                        "rag_max_tools_to_extract": "Maximale Anzahl bereitzustellender Such-Tools",
-                        "rag_min_memories_to_extract": "Mindestanzahl Langzeiterinnerungen",
-                        "rag_max_memories_to_extract": "Maximale Anzahl Langzeiterinnerungen",
-                        "rag_max_memory_entries": "Maximale Anzahl gespeicherter Erinnerungen",
-                        "rag_excluded_tools": "Tools vom Embedding ausschließen",
-                        "rag_remember_conversation_num_interactions": "Gespeicherte Gesprächsinteraktionen",
-                        "rag_remember_conversation_time_minutes": "Gesprächsspeicherdauer (Minuten)"
-                    },
-                    "data_description": {
-                        "rag_prompt_layout": "Getrennt sendet den aktuellen Zustand nach dem Verlauf. Kombiniert sendet Regeln und Zustand gemeinsam vor dem Verlauf.",
-                        "rag_rule_prompt": "Stabile Regeln und Anweisungen vor dem Gesprächsverlauf.",
-                        "rag_state_prompt": "Aktueller Home-Assistant-Kontext nach dem Verlauf und vor der Benutzeranfrage.",
-                        "rag_retrieval_method": "Legt fest, wie Geräte und Tools gefunden werden.",
-                        "rag_allow_auto_embedding": "Bindet exponierte Geräte und Tools für diesen KI-RAGent automatisch beim Start und nach Konfigurationsänderungen ein.",
-                        "rag_allow_questions": "Erlaubt dem Assistenten, Rückfragen zu stellen und das Gespräch fortzusetzen.",
-                        "rag_enable_model_thinking": "Deaktiviert das Denken des Modells, um die Antwortzeiten zu verkürzen.",
-                        "rag_temperature": "Sampling-Temperatur: höher = zufälliger, niedriger = deterministischer",
-                        "rag_max_tokens": "Maximale Anzahl an Tokens, die das Modell pro Antwort erzeugen darf",
-                        "rag_context_length": "Wie viele vorherige Nachrichten im Kontextfenster des Modells berücksichtigt werden",
-                        "rag_max_tool_call_iterations": "Begrenzung, wie oft der Agent pro Anfrage externe Tools aufrufen darf",
-                        "rag_min_devices_to_extract": "Mindestanzahl der Gerätekandidaten, die bereitgestellt werden, sofern genügend Kandidaten vorhanden sind.",
-                        "rag_max_devices_to_extract": "Feste Obergrenze für die dem Modell bereitgestellten Gerätekandidaten.",
-                        "rag_min_tools_to_extract": "Mindestanzahl der Such-Tool-Kandidaten, die bereitgestellt werden, sofern genügend Kandidaten vorhanden sind.",
-                        "rag_max_tools_to_extract": "Feste Obergrenze für Such-Tool-Kandidaten, die erforderlichen Tools werden separat bereitgestellt und nicht mitgezählt.",
-                        "rag_min_memories_to_extract": "Mindestanzahl der Erinnerungen, die auch bei schwacher Vektorkonfidenz einbezogen werden.",
-                        "rag_max_memories_to_extract": "Maximale Anzahl der Erinnerungen. 0 deaktiviert den Abruf, ohne gespeicherte Erinnerungen zu löschen.",
-                        "rag_max_memory_entries": "Maximale Anzahl der zu speichernden Langzeiterinnerungen.",
-                        "rag_excluded_tools": "Tool-Namen vom Embedding ausschließen. Exakte Tool-Namen eingeben (Groß/Kleinschreibung wird beachtet).",
-                        "rag_remember_conversation_num_interactions": "Maximale Anzahl früherer Benutzerinteraktionen. Auf 0 setzen, um diese Grenze zu deaktivieren.",
-                        "rag_remember_conversation_time_minutes": "Maximales Alter des Gesprächsverlaufs in Minuten. Auf 0 setzen, um diese Grenze zu deaktivieren. Wenn beide Grenzen 0 sind, wird kein Gesprächsverlauf verwendet."
+                    "sections": {
+                        "general": {
+                            "name": "Allgemeines Verhalten",
+                            "data": {
+                                "llm_hass_api": "LLM-Home-Assistant-API",
+                                "rag_allow_questions": "Rückfragen erlauben",
+                                "rag_max_tool_call_iterations": "Maximale Tool-Call-Iterationen"
+                            },
+                            "data_description": {
+                                "rag_allow_questions": "Erlaubt dem Assistenten, Rückfragen zu stellen und das Gespräch fortzusetzen.",
+                                "rag_max_tool_call_iterations": "Begrenzung, wie oft der Agent pro Anfrage externe Tools aufrufen darf"
+                            }
+                        },
+                        "prompts": {
+                            "name": "Prompts",
+                            "data": {
+                                "rag_prompt_layout": "Prompt-Anordnung",
+                                "rag_rule_prompt": "Regel-Prompt",
+                                "rag_state_prompt": "Zustands-Prompt"
+                            },
+                            "data_description": {
+                                "rag_prompt_layout": "Getrennt sendet den aktuellen Zustand nach dem Verlauf. Kombiniert sendet Regeln und Zustand gemeinsam vor dem Verlauf.",
+                                "rag_rule_prompt": "Stabile Regeln und Anweisungen vor dem Gesprächsverlauf.",
+                                "rag_state_prompt": "Aktueller Home-Assistant-Kontext nach dem Verlauf und vor der Benutzeranfrage."
+                            }
+                        },
+                        "generation": {
+                            "name": "Modellgenerierung",
+                            "data": {
+                                "rag_enable_model_thinking": "Modelldenken aktivieren",
+                                "rag_context_length": "Kontextlänge",
+                                "rag_max_tokens": "Maximale Tokens",
+                                "rag_temperature": "Temperatur"
+                            },
+                            "data_description": {
+                                "rag_enable_model_thinking": "Deaktiviert das Denken des Modells, um die Antwortzeiten zu verkürzen.",
+                                "rag_context_length": "Wie viele vorherige Nachrichten im Kontextfenster des Modells berücksichtigt werden",
+                                "rag_max_tokens": "Maximale Anzahl an Tokens, die das Modell pro Antwort erzeugen darf",
+                                "rag_temperature": "Sampling-Temperatur: höher = zufälliger, niedriger = deterministischer"
+                            }
+                        },
+                        "retrieval": {
+                            "name": "Geräte- und Tool-Abruf",
+                            "data": {
+                                "rag_allow_auto_embedding": "Automatisches Embedding erlauben",
+                                "rag_retrieval_method": "Abrufmethode",
+                                "rag_excluded_tools": "Tools vom Embedding ausschließen",
+                                "rag_min_devices_to_extract": "Mindestanzahl bereitzustellender Geräte",
+                                "rag_max_devices_to_extract": "Maximale Anzahl bereitzustellender Geräte",
+                                "rag_min_tools_to_extract": "Mindestanzahl bereitzustellender Such-Tools",
+                                "rag_max_tools_to_extract": "Maximale Anzahl bereitzustellender Such-Tools"
+                            },
+                            "data_description": {
+                                "rag_allow_auto_embedding": "Bindet exponierte Geräte und Tools für diesen KI-RAGent automatisch beim Start und nach Konfigurationsänderungen ein.",
+                                "rag_retrieval_method": "Legt fest, wie Geräte und Tools gefunden werden.",
+                                "rag_excluded_tools": "Tool-Namen vom Embedding ausschließen. Exakte Tool-Namen eingeben (Groß/Kleinschreibung wird beachtet).",
+                                "rag_min_devices_to_extract": "Mindestanzahl der Gerätekandidaten, die bereitgestellt werden, sofern genügend Kandidaten vorhanden sind.",
+                                "rag_max_devices_to_extract": "Feste Obergrenze für die dem Modell bereitgestellten Gerätekandidaten.",
+                                "rag_min_tools_to_extract": "Mindestanzahl der Such-Tool-Kandidaten, die bereitgestellt werden, sofern genügend Kandidaten vorhanden sind.",
+                                "rag_max_tools_to_extract": "Feste Obergrenze für Such-Tool-Kandidaten, die erforderlichen Tools werden separat bereitgestellt und nicht mitgezählt."
+                            }
+                        },
+                        "conversation": {
+                            "name": "Gesprächsverlauf",
+                            "data": {
+                                "rag_remember_conversation_num_interactions": "Gespeicherte Gesprächsinteraktionen",
+                                "rag_remember_conversation_time_minutes": "Gesprächsspeicherdauer (Minuten)"
+                            },
+                            "data_description": {
+                                "rag_remember_conversation_num_interactions": "Maximale Anzahl früherer Benutzerinteraktionen. Auf 0 setzen, um diese Grenze zu deaktivieren.",
+                                "rag_remember_conversation_time_minutes": "Maximales Alter des Gesprächsverlaufs in Minuten. Auf 0 setzen, um diese Grenze zu deaktivieren. Wenn beide Grenzen 0 sind, wird kein Gesprächsverlauf verwendet."
+                            }
+                        },
+                        "memory": {
+                            "name": "Langzeitgedächtnis",
+                            "data": {
+                                "rag_min_memories_to_extract": "Mindestanzahl Langzeiterinnerungen",
+                                "rag_max_memories_to_extract": "Maximale Anzahl Langzeiterinnerungen",
+                                "rag_max_memory_entries": "Maximale Anzahl gespeicherter Erinnerungen"
+                            },
+                            "data_description": {
+                                "rag_min_memories_to_extract": "Mindestanzahl der Erinnerungen, die auch bei schwacher Vektorkonfidenz einbezogen werden.",
+                                "rag_max_memories_to_extract": "Maximale Anzahl der Erinnerungen. 0 deaktiviert den Abruf, ohne gespeicherte Erinnerungen zu löschen.",
+                                "rag_max_memory_entries": "Maximale Anzahl der zu speichernden Langzeiterinnerungen."
+                            }
+                        }
                     }
                 }
             },

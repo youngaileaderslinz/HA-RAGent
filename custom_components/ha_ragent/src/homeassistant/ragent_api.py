@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, List
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
 from custom_components.ha_ragent.src.const import (
@@ -22,6 +23,7 @@ from custom_components.ha_ragent.src.homeassistant.tools.list_planned_actions im
 from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
 from custom_components.ha_ragent.src.homeassistant.tools.forget_fact import RAGentForgetTool
 from custom_components.ha_ragent.src.homeassistant.tools.remember_fact import RAGentRememberTool
+from custom_components.ha_ragent.src.homeassistant.tools.web_search import RAGentWebSearchTool
 
 
 def resolve_llm_api_id(api_id: str) -> str:
@@ -42,7 +44,8 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
     ) -> None:
         self.hass = hass
         self.llm_context = llm_context
-        translations = getattr(hass.data.get(DOMAIN, {}).get(entry_id), "translations", None)
+        entry = hass.data.get(DOMAIN, {}).get(entry_id)
+        translations = getattr(entry, "translations", None)
         translations = translations or RAGentTranslations(llm_context.language or "en")
         self._scheduling_area = ""
         self._scheduling_floor = ""
@@ -110,6 +113,7 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
                 ),
             ):
                 tool.name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[tool.name]
+        self._set_web_search_tool(entry, translations)
 
     def __getattr__(self, name: str) -> Any:
         """Delegate unknown attributes to the wrapped API instance."""
@@ -153,6 +157,16 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
                 tool.subentry_id = subentry_id
             elif isinstance(tool, (RAGentPlannedActionTool, RAGentListPlannedActionsTool, RAGentCancelAllPlannedActionsTool)):
                 tool.subentry_id = subentry_id
+        self._set_web_search_tool(entry, translations or RAGentTranslations(self.llm_context.language or "en"))
+
+    def _set_web_search_tool(self, entry: Any, translations: RAGentTranslations) -> None:
+        """Expose web search for the currently scoped integration entry."""
+        tool_name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGentWebSearchTool.name]
+        self.tools[:] = [tool for tool in self.tools if tool.name != tool_name]
+        if (backend := getattr(entry, "search_backend", None)) is not None:
+            tool = RAGentWebSearchTool(backend, translations)
+            tool.name = tool_name
+            self.tools.append(tool)
 
     def set_search_context(
         self,
@@ -234,6 +248,8 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
                         ),
                         self.llm_context,
                     )
+            if tool_input.tool_name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGentWebSearchTool.name]:
+                raise HomeAssistantError("Web search is not available for this agent.")
 
         return await self._wrapped_api.async_call_tool(tool_input)
 

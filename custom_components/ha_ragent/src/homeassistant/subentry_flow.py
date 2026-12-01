@@ -131,7 +131,7 @@ class RagentSubentryFlowHandler(ConfigSubentryFlow):
             )
 
         if user_input:
-            for key in (
+            integer_settings = (
                 CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
                 CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
                 CONF_MAX_TOOL_CALL_ITERATIONS,
@@ -140,14 +140,20 @@ class RagentSubentryFlowHandler(ConfigSubentryFlow):
                 CONF_MIN_MEMORIES_TO_EXTRACT,
                 CONF_MAX_MEMORIES_TO_EXTRACT,
                 CONF_MAX_MEMORY_ENTRIES,
-             ):
-                if key in user_input:
-                    user_input[key] = try_parse_int(user_input[key], user_input.get(key) or 0)
+            )
+            for section_input in user_input.values():
+                for key in integer_settings:
+                    if key in section_input:
+                        section_input[key] = try_parse_int(section_input[key], section_input.get(key) or 0)
             
             if len(errors) == 0:
                 try:
                     schema(user_input)
-                    self.model_config.update(user_input)
+                    self.model_config.update({
+                        key: value
+                        for section_input in user_input.values()
+                        for key, value in section_input.items()
+                    })
                     
                     return await self.async_step_finish()
                 except Exception:

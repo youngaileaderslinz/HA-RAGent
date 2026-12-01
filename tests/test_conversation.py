@@ -20,6 +20,8 @@ from custom_components.ha_ragent.src.const import (
     RETRIEVAL_METHOD_LEXICAL,
     RETRIEVAL_METHOD_VECTOR,
     RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES,
+    RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
+    RAGENT_WEB_SEARCH_TOOL_NAME,
 )
 from custom_components.ha_ragent.src.homeassistant import ragent as ragent_module
 from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
@@ -217,9 +219,13 @@ def test_device_search_recovers_argument_errors_without_detail(compact_search, i
     }
 
 
-@pytest.mark.parametrize("available,scheduled", [(True, False), (False, False), (True, True)])
+@pytest.mark.parametrize("available,scheduled,web_search", [
+    (True, False, False), (False, False, False), (True, True, False), (True, False, True),
+])
 @pytest.mark.parametrize("discover_device", [False, True])
-def test_compact_search_defers_live_schema_until_detail_and_executes(available, scheduled, discover_device, compact_search):
+def test_compact_search_defers_live_schema_until_detail_and_executes(
+    available, scheduled, web_search, discover_device, compact_search,
+):
     from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
     search, actions = compact_search
     action = actions[0]
@@ -237,6 +243,8 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(available, 
     requests = []
     selected = {}
     schemas = []
+    web_search_name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+    web_queries = []
 
     async def execute(call):
         if call.tool_name.endswith("HassSemanticSearch"):
@@ -245,6 +253,9 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(available, 
                 for candidate in result["results"]:
                     selected.setdefault(candidate["type"] + "s", candidate["id"])
             return result
+        if call.tool_name == web_search_name:
+            web_queries.append(call.tool_args["query"])
+            return {"success": True, "results": []}
         exposed.append(call.tool_name)
         return {"success": True}
 
@@ -273,6 +284,10 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(available, 
             yield "Done."
             return
         yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": args}) + "\n```"
+        if n == 1 and web_search:
+            yield "\n```homeassistant\n" + json.dumps({
+                "tool": web_search_name, "arguments": {"query": "office lighting"},
+            }) + "\n```"
 
     agent = SimpleNamespace(
         hass=api.hass, entry=SimpleNamespace(llm_backend=SimpleNamespace(async_send_chat_request=send),
@@ -281,13 +296,16 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(available, 
         _exclude_prohibited_scheduled_request_tools=ragent_module.RAGent._exclude_prohibited_scheduled_request_tools)
     history = HistoryManager({})
     initial = [LlmTool("ha_ragent__HassSemanticSearch", "Search", parameters={"type": "object"})]
+    if web_search:
+        initial.append(LlmTool(web_search_name, "Search the web", parameters={"type": "object"}))
     result = asyncio.run(ragent_module.RAGent._async_prompt_model(
         agent, api, SimpleNamespace(agent_id="agent", language="en", conversation_id="turn"), initial,
         SimpleNamespace(content=[]), history, [], "Control office lights", ContinuityContext(), scheduled_request=scheduled))
     assert result.response.error_code is None
-    assert requests[0][0] == requests[1][0] == [initial[0].name]
+    assert requests[0][0] == requests[1][0] == [tool.name for tool in initial]
     assert (action.name in requests[2][0]) == (available and not scheduled)
     assert exposed == ([action.name] if available and not scheduled else [])
+    assert web_queries == (["office lighting"] if web_search else [])
     assert "_candidate_entities" not in json.dumps([messages for _, messages in requests])
     if discover_device:
         from custom_components.ha_ragent.src.homeassistant.helpers.message_helper import MessageHelper

@@ -22,7 +22,7 @@ Use it in Assist to ask about device states, control devices or schedule one-tim
 
 ### Default prompts
 
-New AI RAGent entries use the current translated **Rule Prompt** and **State Prompt** defaults. Existing entries keep their saved templates. To adopt updated defaults, edit both fields in the agent settings or recreate the AI RAGent entry.
+New AI RAGent entries use the current translated **Rule Prompt** and **State Prompt** defaults. Existing entries keep their saved templates. To adopt updated defaults, edit both fields under **Prompts** in the agent settings or recreate the AI RAGent entry.
 
 ### OpenAI-compatible backends
 
@@ -48,13 +48,14 @@ Add **Home Assistant RAG Agent** from [Settings → Devices & services → Add i
 
 ### Service setup
 
-Choose the backends and enter their connection details. Embedding and chat models can use different backends.
+Choose the backends and language, then enter connection details in the **Vector database**, **Embeddings**, **LLM** and optional **Search** sections. Embedding and chat models can use different backends.
 
 | Setting | Description |
 | --- | --- |
 | Vector database backend | **FAISS** stores data locally and is the default. **MongoDB** and **ChromaDB** use a separate server. |
 | Embedding backend | **Ollama** or an **OpenAI Compatible** embeddings API. |
 | LLM backend | **Ollama** or an **OpenAI Compatible** chat completions API. |
+| Search backend | **None** (default) or **SearXNG** for public web search. |
 | Language | English or German for the agent's default prompts and tool descriptions. |
 
 Ollama needs an installed [embedding model](https://ollama.com/search?c=embedding) and a [chat model with tool support](https://ollama.com/search?c=tools) for device control.
@@ -84,6 +85,16 @@ Configure the embedding and LLM connections separately.
 
 The OpenAI-compatible backends use `/v1` endpoints and require model listing. The chat backend also sends tool parsing and thinking options that the server must accept. Compatibility depends on the server.
 
+#### Search connection
+
+The **Search** section appears when SearXNG is selected.
+
+| Setting | Description |
+| --- | --- |
+| SearXNG base URL | Full base URL, such as `http://searxng:8080`. Enable `json` under `search.formats` in SearXNG. |
+
+Reconfigure the service entry to change backend types. Its options let you update connection details. Connections are validated before saving.
+
 ### Add an AI RAGent
 
 Add an **AI RAGent** to the configured service. Each agent has its own models, prompts, history and saved facts.
@@ -97,37 +108,64 @@ Ollama lists models with the required capability. OpenAI-compatible APIs list al
 
 #### Agent settings
 
+Settings use the same sections when adding or reconfiguring an agent. Existing agents keep their saved values.
+
+##### General behavior
+
 | Setting | Description |
 | --- | --- |
 | LLM Home Assistant API | **Assist** enables Home Assistant tools. **No Control** disables all tool calls but keeps retrieved context available. |
+| Allow Follow-up Questions | Keeps the conversation open when a reply ends with `?` or `？`. |
+| Maximum Tool Call Iterations | Maximum model rounds per request. One round can contain multiple tool calls. |
+
+##### Prompts
+
+| Setting | Description |
+| --- | --- |
 | Prompt layout | **Split** (default) sends rules before history and current state before the user message. **Combined** sends both before history. |
 | Rule Prompt | Stable instructions for the assistant. |
 | State Prompt | Current device and memory context from a Jinja template. |
-| Allow Auto Embedding | Rebuilds device and tool indexes at startup or integration reload. |
-| Allow Follow-up Questions | Keeps the conversation open when a reply ends with `?` or `？`. |
+
+##### Model generation
+
+| Setting | Description |
+| --- | --- |
 | Enable Model Thinking | Requests the model's thinking mode. Leave off for faster replies when supported. |
+| Context Length | Ollama's context window in tokens. Includes rules, history, state, tools and generated output. Only shown for Ollama. |
+| Maximum Tokens | Maximum tokens generated per model response. |
+| Temperature | Lower values make replies more predictable. |
+
+##### Device and tool retrieval
+
+| Setting | Description |
+| --- | --- |
+| Allow Auto Embedding | Rebuilds device and tool indexes at startup or integration reload. |
 | Retrieval Method | **Automatic** (default) combines semantic search with names, aliases and metadata. **Vector search** uses embedding similarity. **Lexical search** uses text matching. |
 | Tools excluded from embedding | Excludes exact tool names from indexing. Names are case-sensitive. |
 | Minimum / Maximum Devices to Expose | Device candidates per retrieval. Defaults: `2` / `4`. |
 | Minimum / Maximum Searched Tools to Expose | Optional tool candidates per search. Defaults: `2` / `4`. |
-| Minimum / Maximum Long-Term Memories | Recalled facts per request. Defaults: `0` / `4`. Maximum `0` disables recall without deleting facts. |
-| Maximum Memory Entries | Stored facts per agent. Defaults to `100`. Removes least-recalled facts first, then oldest on ties. |
-| Context Length | Ollama's context window in tokens. Includes rules, history, state, tools and generated output. |
-| Maximum Tokens | Maximum tokens generated per model response. |
-| Temperature | Lower values make replies more predictable. |
-| Maximum Tool Call Iterations | Maximum model rounds per request. One round can contain multiple tool calls. |
+
+Device and tool retrieval use the selected method.
+
+Minimum counts apply when enough candidates are available. Maximums cap each retrieval. Explicit tool searches can add tools during a request. Semantic search and configured web search do not count toward tool limits.
+
+##### Conversation history
+
+| Setting | Description |
+| --- | --- |
 | Conversation Memory Interactions | Maximum previous user interactions kept. `0` disables this limit. |
 | Conversation Memory Duration (minutes) | Maximum history age. `0` disables this limit. |
 
-Device and tool retrieval use the selected method. Memory recall always uses vector search.
-
-Minimum counts apply when enough candidates are available. Maximums cap each retrieval. Explicit tool searches can add tools during a request. The required semantic-search tool does not count toward tool limits.
-
 Both history limits apply when set. With `10` interactions and `60` minutes, history includes at most 10 interactions from the past hour. Setting both limits to `0` disables conversation history.
 
-Memory storage limits take effect on the next write. At capacity, a new fact can be removed immediately even when the remember tool reports success.
+##### Long-term memory
 
-Choose the agent in your [Assist configuration](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/) and expose the devices it should access.
+| Setting | Description |
+| --- | --- |
+| Minimum / Maximum Long-Term Memories | Recalled facts per request. Defaults: `0` / `4`. Maximum `0` disables recall without deleting facts. |
+| Maximum Memory Entries | Stored facts per agent. Defaults to `100`. Removes least-recalled facts first, then oldest on ties. |
+
+Memory recall always uses vector search. Storage limits take effect on the next write. At capacity, a new fact can be removed immediately even when the remember tool reports success.
 
 ### Prompts
 
@@ -167,11 +205,12 @@ For smaller local models, keep prompts short and limit retrieved context. **Spli
 
 ## Custom tools
 
-Selecting **Assist** adds these tools to the Home Assistant API. Apart from semantic search, tools are exposed when retrieved for a request.
+Selecting **Assist** adds these tools to the Home Assistant API. Semantic search and configured web search are available directly. Other tools are exposed when retrieved for a request.
 
 | Tool | Description |
 | --- | --- |
 | `HassSemanticSearch` | Finds device candidates or tools without changing device state. |
+| `HassWebSearch` | Returns up to five public web results with titles, URLs and snippets. Requires a SearXNG search backend. |
 | `HassScheduleAction` | Schedules a one-time action `1`–`1440` minutes ahead. |
 | `HassListScheduledActions` | Lists this agent's pending one-time actions. |
 | `HassCancelScheduledActions` | Cancels all this agent's pending one-time actions. |

@@ -318,7 +318,7 @@ def ui_schema_config_options(
     llm_backend_type: str,
     translations: Any,
     excluded_tool_options: list[str] | None = None,
-) -> dict:
+) -> probatio.Schema:
     default_rule_prompt = RAGent.build_base_prompt_template(
         translations, get_setting_value(CONF_RULE_PROMPT, options)
     )
@@ -472,34 +472,47 @@ def ui_schema_config_options(
     if llm_backend_type == BACKEND_LLM_TYPE_OPENAI_COMPATIBLE:
         result.pop(CONF_CONTEXT_LENGTH, None)
 
-    global_order = [
-        # general
-        CONF_LLM_HASS_API,
-        CONF_PROMPT_LAYOUT,
-        CONF_RULE_PROMPT,
-        CONF_STATE_PROMPT,
-        CONF_ALLOW_AUTO_EMBEDDING,
-        CONF_ALLOW_QUESTIONS,
-        CONF_ENABLE_MODEL_THINKING,
-        CONF_RETRIEVAL_METHOD,
-        CONF_EXCLUDED_TOOLS,
-        CONF_MIN_DEVICES_TO_EXTRACT,
-        CONF_MAX_DEVICES_TO_EXTRACT,
-        CONF_MIN_TOOLS_TO_EXTRACT,
-        CONF_MAX_TOOLS_TO_EXTRACT,
-        CONF_MIN_MEMORIES_TO_EXTRACT,
-        CONF_MAX_MEMORIES_TO_EXTRACT,
-        CONF_MAX_MEMORY_ENTRIES,
-        CONF_CONTEXT_LENGTH,
-        CONF_MAX_TOKENS,
-        # sampling parameters
-        CONF_TEMPERATURE,
-        # tool and memory parameters
-        CONF_MAX_TOOL_CALL_ITERATIONS,
-        CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
-        CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
-    ]
-
-    result = { k: v for k, v in sorted(result.items(), key=lambda item: global_order.index(item[0]) if item[0] in global_order else 9999) }
-
-    return probatio.Schema(result)
+    sections = {
+        "general": (
+            CONF_LLM_HASS_API,
+            CONF_ALLOW_QUESTIONS,
+            CONF_MAX_TOOL_CALL_ITERATIONS,
+        ),
+        "prompts": (
+            CONF_PROMPT_LAYOUT,
+            CONF_RULE_PROMPT,
+            CONF_STATE_PROMPT,
+        ),
+        "generation": (
+            CONF_ENABLE_MODEL_THINKING,
+            CONF_CONTEXT_LENGTH,
+            CONF_MAX_TOKENS,
+            CONF_TEMPERATURE,
+        ),
+        "retrieval": (
+            CONF_ALLOW_AUTO_EMBEDDING,
+            CONF_RETRIEVAL_METHOD,
+            CONF_EXCLUDED_TOOLS,
+            CONF_MIN_DEVICES_TO_EXTRACT,
+            CONF_MAX_DEVICES_TO_EXTRACT,
+            CONF_MIN_TOOLS_TO_EXTRACT,
+            CONF_MAX_TOOLS_TO_EXTRACT,
+        ),
+        "conversation": (
+            CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
+            CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
+        ),
+        "memory": (
+            CONF_MIN_MEMORIES_TO_EXTRACT,
+            CONF_MAX_MEMORIES_TO_EXTRACT,
+            CONF_MAX_MEMORY_ENTRIES,
+        ),
+    }
+    fields = {str(key): (key, value) for key, value in result.items()}
+    return probatio.Schema({
+        probatio.Required(name): section(
+            probatio.Schema(dict(fields[key] for key in keys if key in fields)),
+            {"collapsed": False},
+        )
+        for name, keys in sections.items()
+    })
