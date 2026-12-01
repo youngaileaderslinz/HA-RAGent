@@ -91,7 +91,11 @@ The **Search** section appears when SearXNG is selected.
 
 | Setting | Description |
 | --- | --- |
-| SearXNG base URL | Full base URL, such as `http://searxng:8080`. Enable `json` under `search.formats` in SearXNG. |
+| Search Hostname | SearXNG server hostname or IP address without a URL scheme or path, such as `searxng`. |
+| Search Port | Server port. Defaults to `8080`. |
+| Use HTTPS | Enables HTTPS. Defaults to off. |
+
+Enable `json` under `search.formats` in SearXNG.
 
 Reconfigure the service entry to change backend types. Its options let you update connection details. Connections are validated before saving.
 

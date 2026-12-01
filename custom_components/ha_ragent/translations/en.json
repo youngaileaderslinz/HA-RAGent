@@ -78,10 +78,14 @@
                     "search": {
                         "name": "Search",
                         "data": {
-                            "rag_search_url": "SearXNG base URL"
+                            "rag_search_host": "Search Hostname",
+                            "rag_search_port": "Search Port",
+                            "rag_search_ssl": "Use HTTPS"
                         },
                         "data_description": {
-                            "rag_search_url": "Enter the base URL, such as http://searxng:8080. Enable JSON under search.formats in SearXNG."
+                            "rag_search_host": "SearXNG hostname or IP address without a URL scheme or path. Enable JSON under search.formats in SearXNG.",
+                            "rag_search_port": "Port of the SearXNG server (default: 8080)",
+                            "rag_search_ssl": "Enable HTTPS for the search backend"
                         }
                     }
                 }
@@ -284,10 +288,14 @@
                     "search": {
                         "name": "Search",
                         "data": {
-                            "rag_search_url": "SearXNG base URL"
+                            "rag_search_host": "Search Hostname",
+                            "rag_search_port": "Search Port",
+                            "rag_search_ssl": "Use HTTPS"
                         },
                         "data_description": {
-                            "rag_search_url": "Enter the base URL, such as http://searxng:8080. Enable JSON under search.formats in SearXNG."
+                            "rag_search_host": "SearXNG hostname or IP address without a URL scheme or path. Enable JSON under search.formats in SearXNG.",
+                            "rag_search_port": "Port of the SearXNG server (default: 8080)",
+                            "rag_search_ssl": "Enable HTTPS for the search backend"
                         }
                     }
                 }

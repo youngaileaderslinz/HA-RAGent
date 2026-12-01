@@ -78,10 +78,14 @@
                     "search": {
                         "name": "Suche",
                         "data": {
-                            "rag_search_url": "SearXNG-Basis-URL"
+                            "rag_search_host": "Such-Hostname",
+                            "rag_search_port": "Such-Port",
+                            "rag_search_ssl": "HTTPS verwenden"
                         },
                         "data_description": {
-                            "rag_search_url": "Geben Sie die Basis-URL ein, zum Beispiel http://searxng:8080. Aktivieren Sie JSON unter search.formats in SearXNG."
+                            "rag_search_host": "Hostname oder IP-Adresse von SearXNG ohne URL-Schema oder Pfad. Aktivieren Sie JSON unter search.formats in SearXNG.",
+                            "rag_search_port": "Port des SearXNG-Servers (Standard: 8080)",
+                            "rag_search_ssl": "HTTPS für das Such-Backend aktivieren"
                         }
                     }
                 }
@@ -284,10 +288,14 @@
                     "search": {
                         "name": "Suche",
                         "data": {
-                            "rag_search_url": "SearXNG-Basis-URL"
+                            "rag_search_host": "Such-Hostname",
+                            "rag_search_port": "Such-Port",
+                            "rag_search_ssl": "HTTPS verwenden"
                         },
                         "data_description": {
-                            "rag_search_url": "Geben Sie die Basis-URL ein, zum Beispiel http://searxng:8080. Aktivieren Sie JSON unter search.formats in SearXNG."
+                            "rag_search_host": "Hostname oder IP-Adresse von SearXNG ohne URL-Schema oder Pfad. Aktivieren Sie JSON unter search.formats in SearXNG.",
+                            "rag_search_port": "Port des SearXNG-Servers (Standard: 8080)",
+                            "rag_search_ssl": "HTTPS für das Such-Backend aktivieren"
                         }
                     }
                 }

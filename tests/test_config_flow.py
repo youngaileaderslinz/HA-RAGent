@@ -18,7 +18,9 @@ from custom_components.ha_ragent.src.const import (
     CONF_LLM_PORT,
     CONF_LLM_SSL,
     CONF_SEARCH_BACKEND_TYPE,
-    CONF_SEARCH_URL,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
     CONF_SELECTED_LANGUAGE,
     CONF_VECTOR_DB_NAME,
     DOMAIN,
@@ -66,6 +68,37 @@ def test_new_setup_defaults_to_no_search_backend(monkeypatch):
     assert validate.await_count == 3
 
 
+def test_new_setup_saves_search_connection_fields(monkeypatch):
+    flow, _ = make_flow(monkeypatch, SOURCE_USER)
+    validate_search = AsyncMock(return_value=None)
+    monkeypatch.setattr(config_flow, "search_backend_to_class", lambda _: SimpleNamespace(
+        async_validate_connection=validate_search,
+    ))
+
+    async def run_setup():
+        form = await flow.async_step_user()
+        form = await flow.async_step_user(form["data_schema"]({
+            CONF_SEARCH_BACKEND_TYPE: BACKEND_SEARCH_TYPE_SEARXNG,
+        }))
+        connections = form["data_schema"]({
+            "vector_db": {},
+            "embedding": {CONF_EMBEDDING_HOST: "embedding"},
+            "llm": {CONF_LLM_HOST: "llm"},
+            "search": {CONF_SEARCH_HOST: "search.example.test", CONF_SEARCH_PORT: 443, CONF_SEARCH_SSL: True},
+        })
+        return await flow.async_step_backend_connections(connections)
+
+    result = asyncio.run(run_setup())
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SEARCH_BACKEND_TYPE] == BACKEND_SEARCH_TYPE_SEARXNG
+    assert result["options"][CONF_SEARCH_HOST] == "search.example.test"
+    assert result["options"][CONF_SEARCH_PORT] == 443
+    assert result["options"][CONF_SEARCH_SSL] is True
+    validate_search.assert_awaited_once_with(flow.hass, result["options"])
+    assert flow.hass.async_add_executor_job.await_args_list[-1].args[1] == "search.example.test"
+
+
 def test_reconfigure_changes_backend_types_after_validating_connections(monkeypatch):
     flow, _ = make_flow(monkeypatch, SOURCE_RECONFIGURE)
     entry = SimpleNamespace(
@@ -97,13 +130,15 @@ def test_reconfigure_changes_backend_types_after_validating_connections(monkeypa
             "vector_db": {},
             "embedding": {},
             "llm": {CONF_LLM_HOST: "new-llm"},
-            "search": {CONF_SEARCH_URL: "http://searxng:8080"},
+            "search": {CONF_SEARCH_HOST: "searxng"},
         })
         assert connections["embedding"][CONF_EMBEDDING_HOST] == "embedding"
         assert connections["vector_db"][CONF_VECTOR_DB_NAME] == "existing-db"
         assert connections["llm"][CONF_LLM_PORT] == 443
         assert connections["llm"][CONF_LLM_SSL] is True
         assert connections["llm"][CONF_LLM_API_KEY] == ""
+        assert connections["search"][CONF_SEARCH_PORT] == 8080
+        assert connections["search"][CONF_SEARCH_SSL] is False
         failure = await flow.async_step_backend_connections(connections)
         assert failure["errors"] == {"base": "failed_to_connect"}
         assert failure["description_placeholders"]["exception"] == "Enable JSON"
@@ -122,7 +157,9 @@ def test_reconfigure_changes_backend_types_after_validating_connections(monkeypa
     assert saved["data"][CONF_SEARCH_BACKEND_TYPE] == BACKEND_SEARCH_TYPE_SEARXNG
     assert saved["data"][CONF_LLM_BACKEND_TYPE] == BACKEND_LLM_TYPE_OPENAI_COMPATIBLE
     assert saved["data"][CONF_SELECTED_LANGUAGE] == "de"
-    assert saved["options"][CONF_SEARCH_URL] == "http://searxng:8080"
+    assert saved["options"][CONF_SEARCH_HOST] == "searxng"
+    assert saved["options"][CONF_SEARCH_PORT] == 8080
+    assert saved["options"][CONF_SEARCH_SSL] is False
     assert saved["options"][CONF_LLM_HOST] == "new-llm"
     assert not {"vector_db", "embedding", "llm", "search"}.intersection(saved["options"])
 
@@ -130,7 +167,8 @@ def test_reconfigure_changes_backend_types_after_validating_connections(monkeypa
 def test_options_flattens_connection_sections_and_preserves_values_on_retry(monkeypatch):
     entry = SimpleNamespace(options={
         CONF_EMBEDDING_HOST: "embedding", CONF_LLM_HOST: "old-llm",
-        CONF_VECTOR_DB_NAME: "existing-db", CONF_SEARCH_URL: "http://searxng:8080",
+        CONF_VECTOR_DB_NAME: "existing-db", CONF_SEARCH_HOST: "searxng",
+        CONF_SEARCH_PORT: 443, CONF_SEARCH_SSL: True,
         CONF_SEARCH_BACKEND_TYPE: BACKEND_SEARCH_TYPE_SEARXNG,
     })
     monkeypatch.setattr(option_flow.RagentOptionsFlow, "config_entry", property(lambda self: entry))
@@ -146,7 +184,7 @@ def test_options_flattens_connection_sections_and_preserves_values_on_retry(monk
         form = await flow.async_step_init()
         connections = form["data_schema"]({
             "vector_db": {}, "embedding": {}, "llm": {CONF_LLM_HOST: "new-llm"},
-            "search": {CONF_SEARCH_URL: "http://new-search:8080"},
+            "search": {CONF_SEARCH_HOST: "new-search", CONF_SEARCH_PORT: 8081, CONF_SEARCH_SSL: False},
         })
         failure = await flow.async_step_init(connections)
         assert failure["errors"] == {"base": "failed_to_connect"}
@@ -160,6 +198,8 @@ def test_options_flattens_connection_sections_and_preserves_values_on_retry(monk
     assert result["data"][CONF_LLM_HOST] == "new-llm"
     assert result["data"][CONF_EMBEDDING_HOST] == "embedding"
     assert result["data"][CONF_VECTOR_DB_NAME] == "existing-db"
-    assert result["data"][CONF_SEARCH_URL] == "http://new-search:8080"
+    assert result["data"][CONF_SEARCH_HOST] == "new-search"
+    assert result["data"][CONF_SEARCH_PORT] == 8081
+    assert result["data"][CONF_SEARCH_SSL] is False
     assert not {"vector_db", "embedding", "llm", "search"}.intersection(result["data"])
     assert validate.await_count == 5

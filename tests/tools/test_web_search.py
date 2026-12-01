@@ -10,7 +10,9 @@ from custom_components.ha_ragent.src.backends.search import searxng_backend
 from custom_components.ha_ragent.src.backends.search.base_backend import SearchBackendError
 from custom_components.ha_ragent.src.backends.search.searxng_backend import SearxngBackend
 from custom_components.ha_ragent.src.const import (
-    CONF_SEARCH_URL,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
     DOMAIN,
     RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
     RAGENT_WEB_SEARCH_TOOL_NAME,
@@ -22,7 +24,15 @@ from custom_components.ha_ragent.src.models.search.search_result import SearchRe
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
-def test_searxng_search_uses_the_configured_base_url_and_normalizes_results(monkeypatch):
+@pytest.mark.parametrize("connection, endpoint", [
+    ({CONF_SEARCH_HOST: "searxng"}, "http://searxng:8080/search"),
+    ({CONF_SEARCH_HOST: "example.test", CONF_SEARCH_PORT: 443, CONF_SEARCH_SSL: True},
+     "https://example.test/search"),
+    ({CONF_SEARCH_HOST: "example.test", CONF_SEARCH_PORT: 8443, CONF_SEARCH_SSL: True},
+     "https://example.test:8443/search"),
+    ({CONF_SEARCH_HOST: "::1"}, "http://[::1]:8080/search"),
+])
+def test_searxng_search_uses_connection_fields_and_normalizes_results(monkeypatch, connection, endpoint):
     response = SimpleNamespace(status=200, json=AsyncMock(return_value={"results": [
         None,
         {"title": "Invalid scheme", "url": "file:///example"},
@@ -32,11 +42,11 @@ def test_searxng_search_uses_the_configured_base_url_and_normalizes_results(monk
     session = MagicMock()
     session.get.return_value.__aenter__.return_value = response
     monkeypatch.setattr(searxng_backend, "async_get_clientsession", lambda hass: session)
-    backend = SearxngBackend(None, {CONF_SEARCH_URL: "https://example.test/metasearch/"})
+    backend = SearxngBackend(None, connection)
 
     results = asyncio.run(backend.async_search("coffee & tea"))
 
-    assert str(session.get.call_args.args[0]) == "https://example.test/metasearch/search"
+    assert str(session.get.call_args.args[0]) == endpoint
     assert session.get.call_args.kwargs["params"] == {"q": "coffee & tea", "format": "json"}
     assert session.get.call_args.kwargs["allow_redirects"] is False
     assert len(results) == 5
@@ -49,9 +59,22 @@ def test_searxng_validation_reports_disabled_json(monkeypatch):
     session.get.return_value.__aenter__.return_value.status = 403
     monkeypatch.setattr(searxng_backend, "async_get_clientsession", lambda hass: session)
 
-    error = asyncio.run(SearxngBackend.async_validate_connection(None, {CONF_SEARCH_URL: "http://searxng:8080"}))
+    error = asyncio.run(SearxngBackend.async_validate_connection(None, {CONF_SEARCH_HOST: "searxng"}))
 
     assert "search.formats" in error
+
+
+@pytest.mark.parametrize("connection", [
+    {CONF_SEARCH_HOST: ""},
+    {CONF_SEARCH_HOST: "http://searxng:8080"},
+    {CONF_SEARCH_HOST: "searxng/search"},
+    {CONF_SEARCH_HOST: "searxng", CONF_SEARCH_PORT: 0},
+    {CONF_SEARCH_HOST: "searxng", CONF_SEARCH_PORT: 65536},
+])
+def test_searxng_validation_reports_invalid_connection_fields(connection):
+    error = asyncio.run(SearxngBackend.async_validate_connection(None, connection))
+
+    assert error == "Enter a valid SearXNG hostname and port."
 
 
 @pytest.mark.parametrize("filters", [
@@ -68,7 +91,7 @@ def test_web_search_passes_filters_and_publication_dates_to_the_provider(monkeyp
     session = MagicMock()
     session.get.return_value.__aenter__.return_value = response
     monkeypatch.setattr(searxng_backend, "async_get_clientsession", lambda _: session)
-    backend = SearxngBackend(None, {CONF_SEARCH_URL: "http://searxng:8080"})
+    backend = SearxngBackend(None, {CONF_SEARCH_HOST: "searxng"})
     tool = RAGentWebSearchTool(backend, RAGentTranslations.default("en"))
 
     result = asyncio.run(tool.async_call(None, llm.ToolInput(
