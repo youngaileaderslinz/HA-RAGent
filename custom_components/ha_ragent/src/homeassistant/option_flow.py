@@ -25,7 +25,9 @@ from custom_components.ha_ragent.src.const import (
     CONF_VECTOR_DB_USERNAME,
     CONF_VECTOR_DB_NAME,
     CONF_SEARCH_BACKEND_TYPE,
-    CONF_SEARCH_URL,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
 )
 
 from custom_components.ha_ragent.src.backends.backends import (
@@ -78,7 +80,9 @@ class RagentOptionsFlow(OptionsFlow):
             embedding_backend_type=get_setting_value(CONF_EMBEDDING_BACKEND_TYPE, client_config),
             llm_backend_type=get_setting_value(CONF_LLM_BACKEND_TYPE, client_config),
             search_backend_type=get_setting_value(CONF_SEARCH_BACKEND_TYPE, client_config),
-            search_url=get_setting_value(CONF_SEARCH_URL, client_config),
+            search_host=get_setting_value(CONF_SEARCH_HOST, client_config),
+            search_port=get_setting_value(CONF_SEARCH_PORT, client_config),
+            search_ssl=get_setting_value(CONF_SEARCH_SSL, client_config),
             vector_db_username=get_setting_value(CONF_VECTOR_DB_USERNAME, client_config),
             vector_db_password=get_setting_value(CONF_VECTOR_DB_PASSWORD, client_config),
             vector_db_host=get_setting_value(CONF_VECTOR_DB_HOST, client_config),

@@ -30,7 +30,9 @@ from custom_components.ha_ragent.src.const import (
     CONF_LLM_PORT,
     CONF_LLM_SSL,
     CONF_SEARCH_BACKEND_TYPE,
-    CONF_SEARCH_URL,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
     CONF_SELECTED_LANGUAGE,
     CONF_VECTOR_DB_BACKEND_TYPE,
     CONF_VECTOR_DB_HOST,
@@ -62,7 +64,7 @@ _BACKEND_CONNECTION_FIELDS = {
         CONF_EMBEDDING_HOST, CONF_EMBEDDING_PORT, CONF_EMBEDDING_SSL, CONF_EMBEDDING_API_KEY,
     ),
     CONF_LLM_BACKEND_TYPE: (CONF_LLM_HOST, CONF_LLM_PORT, CONF_LLM_SSL, CONF_LLM_API_KEY),
-    CONF_SEARCH_BACKEND_TYPE: (CONF_SEARCH_URL,),
+    CONF_SEARCH_BACKEND_TYPE: (CONF_SEARCH_HOST, CONF_SEARCH_PORT, CONF_SEARCH_SSL),
 }
 _BACKEND_SELECTION_FIELDS = (*_BACKEND_CONNECTION_FIELDS, CONF_SELECTED_LANGUAGE)
 
@@ -113,6 +115,8 @@ class RagentConfigFlow(ConfigFlow, domain=DOMAIN):
             host_keys = [CONF_EMBEDDING_HOST, CONF_LLM_HOST]
             if vector_db_type != BACKEND_VECTOR_DB_TYPE_FAISS:
                 host_keys.append(CONF_VECTOR_DB_HOST)
+            if search_backend_to_class(search_type) is not None:
+                host_keys.append(CONF_SEARCH_HOST)
             valid_hosts = await asyncio.gather(*(
                 self.hass.async_add_executor_job(is_valid_host, settings[key]) for key in host_keys
             ))
@@ -156,7 +160,9 @@ class RagentConfigFlow(ConfigFlow, domain=DOMAIN):
                 llm_port=settings.get(CONF_LLM_PORT),
                 llm_ssl=settings.get(CONF_LLM_SSL),
                 llm_api_key=settings.get(CONF_LLM_API_KEY),
-                search_url=settings.get(CONF_SEARCH_URL),
+                search_host=settings.get(CONF_SEARCH_HOST),
+                search_port=settings.get(CONF_SEARCH_PORT),
+                search_ssl=settings.get(CONF_SEARCH_SSL),
             ),
             errors=errors,
             description_placeholders=description_placeholders,

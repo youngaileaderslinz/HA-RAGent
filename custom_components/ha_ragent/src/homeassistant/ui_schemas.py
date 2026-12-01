@@ -46,7 +46,9 @@ from custom_components.ha_ragent.src.const import (
     CONF_LLM_BACKEND_TYPE,
     CONF_LLM_MODEL,
     CONF_SEARCH_BACKEND_TYPE,
-    CONF_SEARCH_URL,
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
     CONF_CONTEXT_LENGTH,
     RAGENT_LLM_API_ID,
     CONF_MAX_TOKENS,
@@ -193,7 +195,9 @@ def ui_schema_backend_connections(
         llm_api_key=None,
         *,
         search_backend_type: str | None = None,
-        search_url: str | None = None,
+        search_host: str | None = None,
+        search_port: int | None = None,
+        search_ssl: bool | None = None,
 ) -> probatio.Schema:
     if vector_db_backend_type not in BACKEND_VECTOR_DB_TYPE_OPTIONS:
         raise AbortFlow(reason="unknown_vector_db_backend_type")
@@ -276,7 +280,11 @@ def ui_schema_backend_connections(
 
     if search_backend_type == BACKEND_SEARCH_TYPE_SEARXNG:
         schema[probatio.Required("search")] = section(
-            probatio.Schema({probatio.Required(CONF_SEARCH_URL, default=search_url or ""): str}),
+            probatio.Schema({
+                probatio.Required(CONF_SEARCH_HOST, default=search_host or ""): str,
+                probatio.Optional(CONF_SEARCH_PORT, default=search_port if search_port is not None else 8080): probatio.All(int, probatio.Range(min=1, max=65535)),
+                probatio.Required(CONF_SEARCH_SSL, default=search_ssl if search_ssl is not None else False): bool,
+            }),
             {"collapsed": False},
         )
 

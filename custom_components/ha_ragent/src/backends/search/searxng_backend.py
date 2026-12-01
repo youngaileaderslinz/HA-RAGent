@@ -9,7 +9,12 @@ from custom_components.ha_ragent.src.backends.search.base_backend import (
     ABaseSearchBackend,
     SearchBackendError,
 )
-from custom_components.ha_ragent.src.const import CONF_SEARCH_URL, TOOL_RESULT_MAX_TEXT
+from custom_components.ha_ragent.src.const import (
+    CONF_SEARCH_HOST,
+    CONF_SEARCH_PORT,
+    CONF_SEARCH_SSL,
+    TOOL_RESULT_MAX_TEXT,
+)
 from custom_components.ha_ragent.src.models.search.search_result import SearchResult
 from custom_components.ha_ragent.src.utils import get_setting_value
 
@@ -22,19 +27,21 @@ class SearxngBackend(ABaseSearchBackend):
 
     def __init__(self, hass: HomeAssistant, client_options: dict[str, Any]) -> None:
         super().__init__(hass, client_options)
-        configured_url = get_setting_value(CONF_SEARCH_URL, client_options) or ""
+        host = get_setting_value(CONF_SEARCH_HOST, client_options) or ""
+        port = get_setting_value(CONF_SEARCH_PORT, client_options)
         try:
-            base_url = URL(configured_url.strip())
+            host = host.strip()
             if (
-                base_url.scheme not in {"http", "https"}
-                or not base_url.host
-                or base_url.user is not None
-                or base_url.query_string
-                or base_url.fragment
+                not host or any(character in host for character in "/?#@")
+                or type(port) is not int or not 1 <= port <= 65535
             ):
                 raise ValueError
-        except ValueError as error:
-            raise SearchBackendError("Enter a valid HTTP or HTTPS base URL for SearXNG.") from error
+            base_url = URL.build(
+                scheme="https" if get_setting_value(CONF_SEARCH_SSL, client_options) else "http",
+                host=host, port=port,
+            )
+        except (AttributeError, TypeError, ValueError) as error:
+            raise SearchBackendError("Enter a valid SearXNG hostname and port.") from error
         self._search_url = base_url / "search"
 
     @classmethod
