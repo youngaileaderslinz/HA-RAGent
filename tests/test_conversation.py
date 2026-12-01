@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from homeassistant.util import dt as dt_util
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from custom_components.ha_ragent.src.const import (
     CONF_LLM_HASS_API,
@@ -16,6 +18,9 @@ from custom_components.ha_ragent.src.const import (
     CONF_MIN_MEMORIES_TO_EXTRACT,
     CONF_MIN_TOOLS_TO_EXTRACT,
     CONF_RETRIEVAL_METHOD,
+    DEFAULT_RULE_PROMPT,
+    CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS,
+    CONF_REMEMBER_CONVERSATION_TIME_MINUTES,
     RETRIEVAL_METHOD_AUTOMATIC,
     RETRIEVAL_METHOD_LEXICAL,
     RETRIEVAL_METHOD_VECTOR,
@@ -25,12 +30,122 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.homeassistant import ragent as ragent_module
 from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
+from custom_components.ha_ragent.src.homeassistant.helpers.history_retriever import HistoryRetriever
+from custom_components.ha_ragent.src.homeassistant.helpers.message_helper import MessageHelper
 from custom_components.ha_ragent.src.homeassistant.helpers import tool_helper
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+
+
+@pytest.mark.parametrize("combined_prompt", [False, True])
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("include_web_prompt", [False, True])
+def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt, language, include_web_prompt):
+    from custom_components.ha_ragent.src.homeassistant.extractors.tool_extractor import ToolExtractor
+    from custom_components.ha_ragent.src.homeassistant.tools.web_search import RAGentWebSearchTool
+    from custom_components.ha_ragent.src.models.search.search_result import SearchResult
+
+    translations = RAGentTranslations.default(language)
+    rule_template = "Saved custom rules"
+    if include_web_prompt:
+        rule_template += "\n" + ragent_module.RAGent.build_base_prompt_template(translations, DEFAULT_RULE_PROMPT)
+    rules = ImmutableSandboxedEnvironment().from_string(rule_template).render(web_search_enabled=True, now=dt_util.now)
+    backend = SimpleNamespace(async_search=AsyncMock(return_value=[SearchResult(
+        title="Market update", url="https://example.test/news", snippet="Stocks rose after earnings.",
+        published_at="2026-12-01T10:00:00+00:00",
+    )]))
+    web_tool = RAGentWebSearchTool(backend, translations)
+    web_tool.name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+    api = SimpleNamespace(tools=[web_tool], custom_serializer=None)
+    api.async_call_tool = lambda call: web_tool.async_call(None, call, None)
+    tools = ToolExtractor.tools_from_api(api, [web_tool.name])
+    requests = []
+
+    async def send(_config, messages, exposed):
+        requests.append([dict(message) for message in messages])
+        assert [tool.name for tool in exposed] == [web_tool.name]
+        if len(requests) == 1:
+            yield "```homeassistant\n" + json.dumps({"tool": web_tool.name, "arguments": {
+                "query": "stock market news", "category": "news", "time_range": "day",
+            }}) + "\n```"
+        elif len(requests) == 2:
+            for chunk in "1. [Market update](https://example.test/news): stocks rose. https://example.test/news":
+                yield chunk
+        else:
+            yield "The first report says stocks rose after earnings."
+
+    options = {
+        CONF_REMEMBER_CONVERSATION_NUM_INTERACTIONS: 6,
+        CONF_REMEMBER_CONVERSATION_TIME_MINUTES: 30,
+        CONF_MAX_TOOL_CALL_ITERATIONS: 4,
+    }
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}), runtime_options=options,
+        entry=SimpleNamespace(translations=translations, llm_backend=SimpleNamespace(async_send_chat_request=send)),
+    )
+    chat_log = SimpleNamespace(content=[])
+    streamed_deltas = []
+
+    async def stream_content(agent_id, stream):
+        async for delta in stream:
+            streamed_deltas.append(delta)
+            yield delta
+
+    chat_log.async_add_delta_content_stream = stream_content
+    state = 'Device candidates: {"name":"light.example_lamp","state":"on"}'
+    for text in ("search for news regarding stocks", "tell me what the first one is telling me"):
+        chat_log.content.append(ragent_module.conversation.UserContent(content=text))
+        history = HistoryManager(options)
+        contexts = history.structured_turn_contexts(chat_log)
+        selected = HistoryRetriever.select_history_contexts(contexts, {}, [])
+        continuity = HistoryRetriever.build_continuity_context(selected)
+        user_input = SimpleNamespace(text=text, agent_id="agent", language=language, conversation_id="web-conversation")
+        history.build_prompt_history(
+            chat_log, user_input, rules, state,
+            relevant_turn_keys=continuity.selected_turn_keys, combined_prompt=combined_prompt,
+        )
+        result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+            agent, api, user_input, tools, chat_log, history, [], text, continuity,
+        ))
+        assert result.response.error_code is None
+        assert "https://" not in result.response.speech["plain"]["speech"]
+
+    backend.async_search.assert_awaited_once_with("stock market news", category="news", time_range="day")
+    assert len(requests) == 3
+    for messages in requests:
+        guidance = [message["content"] for message in messages if message["role"] == "system"
+                    and "ha_ragent__HassWebSearch" in message["content"]]
+        assert len(guidance) == int(include_web_prompt)
+        if guidance:
+            assert "{date}" not in guidance[0]
+            assert "{{" not in guidance[0]
+        assert messages[0]["content"].startswith("Saved custom rules")
+    follow_up = requests[-1]
+    assert follow_up[-1]["content"] == "tell me what the first one is telling me"
+    state_position = next(index for index, message in enumerate(follow_up) if state in str(message.get("content", "")))
+    previous_request_position = next(index for index, message in enumerate(follow_up)
+                                     if message.get("content") == "search for news regarding stocks")
+    assert state_position < previous_request_position
+    tool_messages = [message for message in follow_up if message["role"] == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0]["content"]["results"][0] == {
+        "title": "Market update", "url": "https://example.test/news", "snippet": "Stocks rose after earnings.",
+        "published_at": "2026-12-01T10:00:00+00:00",
+    }
+    assert tool_messages[0]["tool_call_id"] == next(
+        message["tool_calls"][0]["id"] for message in follow_up if message.get("tool_calls")
+    )
+    # Runtime instructions do not replace saved prompts or enter conversational history.
+    assert not any(isinstance(message, ragent_module.conversation.SystemContent) for message in chat_log.content)
+    assert len([message for message in chat_log.content
+                if isinstance(message, ragent_module.conversation.ToolResultContent)]) == 1
+    assistant_replies = [message.content for message in chat_log.content
+                         if isinstance(message, ragent_module.conversation.AssistantContent) and message.content]
+    assert assistant_replies == ["1. Market update: stocks rose.", "The first report says stocks rose after earnings."]
+    assert "example.test" not in "".join(delta["content"] for delta in streamed_deltas)
 
 
 @pytest.mark.parametrize("scenario,requests_expected,searches_expected,final_only", [

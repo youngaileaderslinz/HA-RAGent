@@ -47,12 +47,19 @@ class SearxngBackend(ABaseSearchBackend):
             return str(error)
         return None
 
-    async def async_search(self, query: str) -> list[SearchResult]:
+    async def async_search(
+        self, query: str, *, category: str | None = None, time_range: str | None = None,
+    ) -> list[SearchResult]:
         session = async_get_clientsession(self._hass)
+        params = {"q": query, "format": "json"}
+        if category is not None:
+            params["categories"] = category
+        if time_range is not None:
+            params["time_range"] = time_range
         try:
             async with session.get(
                 self._search_url,
-                params={"q": query, "format": "json"},
+                params=params,
                 timeout=self._timeout,
                 allow_redirects=False,
             ) as response:
@@ -85,6 +92,9 @@ class SearxngBackend(ABaseSearchBackend):
                 title=title[:200],
                 url=url,
                 snippet=snippet[:500] if isinstance(snippet, str) else "",
+                published_at=(
+                    item["publishedDate"][:80] if isinstance(item.get("publishedDate"), str) else None
+                ),
             ))
             if len(results) == self._max_results:
                 break

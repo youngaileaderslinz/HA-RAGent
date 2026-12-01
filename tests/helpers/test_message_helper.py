@@ -15,7 +15,7 @@ def test_create_tool_failure_message() -> None:
         "agent", "call-1", "HassTurnOn", RuntimeError("failed"),
     )
 
-    assert message.tool_result == {
+    assert MessageHelper.tool_result_data(message) == {
         "success": False,
         "tool": "HassTurnOn",
         "error": "failed",
@@ -50,29 +50,29 @@ def test_current_home_assistant_tool_result_format(monkeypatch) -> None:
     assert failure.result.error is True
     assert MessageHelper.tool_result_data(failure)["success"] is False
 
-def test_compact_tool_result_value_labels_semantic_search_candidates() -> None:
-    search = conversation.ToolResultContent(
+def test_compact_tool_result_value_labels_semantic_search_candidates(tool_result_content) -> None:
+    search = tool_result_content(
         agent_id="agent", tool_call_id="call-1",
         tool_name="ha_ragent__HassSemanticSearch",
         tool_result={"devices": ["large"]},
     )
-    other = conversation.ToolResultContent(
+    other = tool_result_content(
         agent_id="agent", tool_call_id="call-2",
         tool_name="HassTurnOn", tool_result={"success": False},
     )
 
     compact_search = MessageHelper.compact_tool_result_value(
-        search.tool_name, search.tool_result,
+        search.tool_name, MessageHelper.tool_result_data(search),
     )
 
     assert compact_search["result_type"] == "candidate_search"
     assert compact_search["candidate_devices"] == ["large"]
     assert "no action has been performed" in compact_search["candidate_notice"]
     assert MessageHelper.compact_tool_result_value(
-        other.tool_name, other.tool_result,
+        other.tool_name, MessageHelper.tool_result_data(other),
     ) == {"success": False}
 
-def test_message_to_chat_messages() -> None:
+def test_message_to_chat_messages(tool_result_content) -> None:
     messages = MessageHelper.message_to_chat_messages([
         conversation.SystemContent(content="system"),
         conversation.UserContent(content="user"),
@@ -80,7 +80,7 @@ def test_message_to_chat_messages() -> None:
             agent_id="agent", content="assistant",
             tool_calls=[ToolInput(id="call", tool_name="HassTurnOn", tool_args={"name": "light.x"})],
         ),
-        conversation.ToolResultContent(
+        tool_result_content(
             agent_id="agent", tool_call_id="call", tool_name="HassTurnOn",
             tool_result={"success": True},
         ),

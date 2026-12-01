@@ -4,15 +4,17 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
 from custom_components.ha_ragent.src.const import TOOL_END, TOOL_START
+from custom_components.ha_ragent.src.homeassistant.helpers.link_filter import LinkFilter
 
 
 class AssistantStream:
-    def __init__(self, stream: AsyncGenerator[str, None]) -> None:
+    def __init__(self, stream: AsyncGenerator[str, None], *, omit_links: bool = False) -> None:
         self._stream = stream
         self._chunks: list[str] = []
         self._content_chunks: list[str] = []
         self._pending = ""
         self._inside_tool = False
+        self._link_filter = LinkFilter() if omit_links else None
 
     @property
     def response(self) -> str:
@@ -65,7 +67,10 @@ class AssistantStream:
         async with aclosing(self._stream):
             async for chunk in self._stream:
                 self._chunks.append(chunk)
-                text = whitespace + self._filter_chunk(chunk)
+                visible = self._filter_chunk(chunk)
+                if self._link_filter is not None:
+                    visible = self._link_filter.feed(visible)
+                text = whitespace + visible
                 if not started:
                     text = text.lstrip()
                 content = text.rstrip()
@@ -80,8 +85,13 @@ class AssistantStream:
 
         # Preserve ordinary markdown suffixes, but hide incomplete tool blocks.
         partial_tool_marker = self._pending.startswith("```h")
+        tail = ""
         if self._pending and not self._inside_tool and not partial_tool_marker:
-            content = (whitespace + self._pending).rstrip()
+            tail = self._pending
+        if self._link_filter is not None:
+            tail = self._link_filter.feed(tail, final=True)
+        if tail:
+            content = (whitespace + tail).rstrip()
             if not started:
                 content = content.lstrip()
             if content:

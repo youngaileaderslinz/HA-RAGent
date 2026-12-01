@@ -1,9 +1,14 @@
+import asyncio
 import json
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from homeassistant.core import HomeAssistant
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from custom_components.ha_ragent.src.const import DEFAULT_RULE_PROMPT, DEFAULT_STATE_PROMPT
+from custom_components.ha_ragent.src.const import CONF_RULE_PROMPT, CONF_STATE_PROMPT, DEFAULT_RULE_PROMPT, DEFAULT_STATE_PROMPT
+from custom_components.ha_ragent.src.homeassistant.ragent import RAGent
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.memory import Memory
 from custom_components.ha_ragent.src.translation import RAGentTranslations
@@ -43,13 +48,77 @@ def test_default_state_prompt_renders_compact_device_and_memory_facts():
 ])
 def test_default_rules_show_single_device_arguments_and_scope_confirmation(language, turn_boundary):
     translations = RAGentTranslations.default(language)
-    rules = DEFAULT_RULE_PROMPT.replace("<persona_prompt>", translations.prompt("PERSONA_PROMPTS"))
-    rules = rules.replace("<instruction_prompt>", translations.prompt("INSTRUCTION_PROMPT"))
+    template = RAGent.build_base_prompt_template(translations, DEFAULT_RULE_PROMPT)
+    rules = ImmutableSandboxedEnvironment().from_string(template).render(web_search_enabled=False)
 
     assert '{"name":"light.desk"}' in rules
     assert turn_boundary in rules
     # Bound the always-present instructions independently of dynamic device context.
     assert len(rules.split()) <= 220
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("saved_default", [False, True])
+def test_optional_web_prompt_handles_backend_toggles_for_raw_and_saved_defaults(tmp_path, language, saved_default):
+    translations = RAGentTranslations.default(language)
+    template = RAGent.build_base_prompt_template(translations, DEFAULT_RULE_PROMPT) if saved_default else DEFAULT_RULE_PROMPT
+    options = {CONF_RULE_PROMPT: template, CONF_STATE_PROMPT: "Custom state"}
+
+    async def render():
+        agent = SimpleNamespace(
+            hass=HomeAssistant(str(tmp_path)), entry=SimpleNamespace(translations=translations),
+            runtime_options=options, build_base_prompt_template=RAGent.build_base_prompt_template,
+        )
+        for enabled in (True, False, True):
+            result = await RAGent._async_render_prompts(agent, [], [], None, None, web_search_enabled=enabled)
+            assert result is not None
+            rules, state = result
+            assert ("ha_ragent__HassWebSearch" in rules) is enabled
+            assert translations.prompt("INSTRUCTION_PROMPT") in rules
+            assert rules.count("ha_ragent__HassWebSearch") == int(enabled)
+            assert "{{" not in rules and "{%" not in rules
+            assert "<web_search_prompt>" not in rules
+            assert state == "Custom state"
+            assert options[CONF_RULE_PROMPT] == template
+
+    asyncio.run(render())
+
+
+def test_disabled_web_prompt_is_removed_before_other_prompt_parts_are_substituted(tmp_path):
+    builder = Mock(wraps=RAGent.build_base_prompt_template)
+
+    async def render():
+        agent = SimpleNamespace(
+            hass=HomeAssistant(str(tmp_path)), entry=SimpleNamespace(translations=RAGentTranslations.default("en")),
+            runtime_options={
+                CONF_RULE_PROMPT: "<persona_prompt>\n<web_search_prompt>",
+                CONF_STATE_PROMPT: "State\n<web_search_prompt>",
+            },
+            build_base_prompt_template=builder,
+        )
+        result = await RAGent._async_render_prompts(agent, [], [], None, None, web_search_enabled=False)
+        assert result is not None
+        assert "HassWebSearch" not in "".join(result)
+
+    asyncio.run(render())
+    assert builder.call_count == 2
+    assert all("<web_search_prompt>" not in call.args[1] for call in builder.call_args_list)
+    assert "<persona_prompt>" in builder.call_args_list[0].args[1]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_custom_prompts_do_not_receive_implicit_web_instructions(tmp_path, enabled):
+    async def render():
+        agent = SimpleNamespace(
+            hass=HomeAssistant(str(tmp_path)), entry=SimpleNamespace(translations=RAGentTranslations.default("en")),
+            runtime_options={CONF_RULE_PROMPT: "Custom rules", CONF_STATE_PROMPT: "Custom state"},
+            build_base_prompt_template=RAGent.build_base_prompt_template,
+        )
+        assert await RAGent._async_render_prompts(agent, [], [], None, None, web_search_enabled=enabled) == (
+            "Custom rules", "Custom state",
+        )
+
+    asyncio.run(render())
 
 
 def test_prompt_template_supports_custom_field_names():

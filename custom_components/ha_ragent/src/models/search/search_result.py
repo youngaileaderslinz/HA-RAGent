@@ -13,10 +13,17 @@ class SearchResult(SerializableModel):
     title: str
     url: str
     snippet: str
+    published_at: str | None = None
 
     def to_dict(self) -> dict[str, str]:
-        return {"title": self.title, "url": self.url, "snippet": self.snippet}
+        result = {"title": self.title, "url": self.url, "snippet": self.snippet}
+        if self.published_at is not None:
+            result["published_at"] = self.published_at
+        return result
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SearchResult:
-        return cls(title=data["title"], url=data["url"], snippet=data["snippet"])
+        return cls(
+            title=data["title"], url=data["url"], snippet=data["snippet"],
+            published_at=data.get("published_at"),
+        )

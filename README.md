@@ -217,6 +217,8 @@ Selecting **Assist** adds these tools to the Home Assistant API. Semantic search
 | `HassRememberFact` | Saves a fact when the user explicitly asks. Maximum `1000` characters. |
 | `HassForgetFact` | Deletes one recalled fact using its exact memory ID. |
 
+Web search answers summarize findings directly without links. Sources can be named in plain text. The tool returns search snippets rather than full pages; exact prices require a result that identifies the product, price and currency.
+
 Semantic search accepts up to four self-contained `search_queries`. Optional
 `capabilities` match queries by position. `scope` selects either
 `devices` (default) or `tools`.

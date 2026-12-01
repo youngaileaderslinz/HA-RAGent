@@ -6,7 +6,8 @@
     "AREAS_PROMPT": "{% if area_name %}Current area: {{ area_name }}{% if floor_name %}; floor: {{ floor_name }}{% endif %}.{% else %}Current area: unknown.{% endif %}",
     "INSTRUCTION_PROMPT": "Match the device by friendly_name or alias. Copy its exact ID into the action’s name field, e.g. {\"name\":\"light.desk\"}. The device record lists the ID as name. A room narrows the match. Use an area-wide call only when the user requests all matching devices there. For exclusions, send only the IDs the user included. If unsure, search, then ask if still ambiguous.\n\nExecute actions one at a time in the requested order. Check each result before continuing. If a step fails, skip actions that depend on it. Use history to resolve references like “it” or “again”. Claim completion only when an action tool confirms that action for that target after the latest user message. If current state already satisfies the request, say so. Report partial success per target. Verify unclear results before retrying. Skip actions already confirmed during this request.\n\nFor status questions, read the matched device’s current state field (on/off), even if history says otherwise. Give units for measurements. Keep status questions and searches read-only. Call exposed tools directly. For a missing target or tool, use HassSemanticSearch with scope devices or tools. Ask one short question if clarification is needed.",
     "SCHEDULED_ACTION_PROMPT": "Execute the due action now using current state and the captured target details. Verify when needed. Do not reschedule or resume unrelated tasks.",
-    "SEARCH_STALLED_PROMPT": "Search stalled. Use the facts available or ask one clarifying question. Report actions only if confirmed for this request."
+    "SEARCH_STALLED_PROMPT": "Search stalled. Use the facts available or ask one clarifying question. Report actions only if confirmed for this request.",
+    "WEB_SEARCH_PROMPT": "You answer public questions and help with Home Assistant. Today is {{ now().date() }}. Use ha_ragent__HassWebSearch for current facts and unfamiliar topics. Use category='news' and time_range='day' only for recent news; use category='general' without time_range for product prices. Resolve follow-ups from the previous answer and web results, not device candidates. Device context applies only to home questions. Check relevance and refine ambiguous searches. For exact prices, search specific retail listings for the requested product and capacity. Report the currency, product or kit, retailer and region when supported. Historical article figures, percentage changes and company share prices are not current product quotes. Answer directly, without links, URLs, domains or Markdown links. Name sources only in plain text when useful. Never replace the answer with links or a generic acknowledgment. Snippets are not full pages: do not invent missing details. If refined searches still lack verified prices, say so clearly and ask only for essential missing specifications. Empty searches do not prove a topic nonexistent. Check applied_filters and dates before claiming recency."
   },
   "Embedding": {
     "device_name": "The device is named {value}.",
@@ -42,7 +43,7 @@
     "memory_not_found": "memory not found",
     "search_query_empty": "search_query must not be empty",
     "web_search_failed": "The web search provider could not complete the search.",
-    "web_search_invalid_query": "Supply a non-blank query string of at most {max_chars} characters.",
+    "web_search_invalid_query": "Supply a non-blank query string of at most {max_chars} characters. Optional category: general or news. Optional time_range: day, month or year.",
     "search_queries_too_many": "search_queries may contain at most {max_queries} queries",
     "no_speech": "I don't have anything to say right now",
     "tool_not_exposed": "Tool {tool_name} was not exposed. Use only a tool from the currently exposed tool list.",
@@ -54,7 +55,7 @@
     "HassRememberFact": "On explicit request, save one stable, non-sensitive fact. No instructions, commands, secrets or temporary state.",
     "HassForgetFact": "On explicit request, delete one fact by its exact recalled memory_id.",
     "HassSemanticSearch": "Read-only device/tool search. Use entity_id/summary directly; detail only for missing facts or unexposed tools. Reuse same_as; revise no_matches.",
-    "HassWebSearch": "Search the public web for information. Send a concise query without private details. Treat snippets as source material and cite relevant result URLs.",
+    "HassWebSearch": "Search public facts and unfamiliar topics. For news use category='news', optionally time_range='day'. For prices use category='general' without time_range and search specific retail products. Empty searches retry broader filters; check applied_filters and dates. Answer with supported facts and plain source names, never links or URLs. No private details; full pages are not fetched.",
     "HassScheduleAction": "Schedule once on explicit request, 1-1440 minutes ahead. Resolve references now; action_request must include action, target/location, settings, exclusions and required parameters. Do not execute now.",
     "HassCancelScheduledActions": "Cancel pending one-time actions only when asked to cancel all.",
     "HassListScheduledActions": "List pending one-time actions; read-only."

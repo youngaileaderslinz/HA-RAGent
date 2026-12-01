@@ -23,6 +23,8 @@ class RAGentWebSearchTool(RAGentTool):
         probatio.Required("query", description="Search terms for the public web."): probatio.All(
             str, probatio.Length(min=1, max=_max_query_chars), probatio.Match(r"^\s*\S"),
         ),
+        probatio.Optional("category", description="Use news for news articles, general for other web pages."): probatio.In(("general", "news")),
+        probatio.Optional("time_range", description="Limit recent results to day, month or year. Use day for latest news."): probatio.In(("day", "month", "year")),
     })
 
     def __init__(self, backend: ABaseSearchBackend, translations: RAGentTranslations) -> None:
@@ -43,12 +45,28 @@ class RAGentWebSearchTool(RAGentTool):
 
     async def _async_call(self, tool_input: llm.ToolInput) -> dict[str, object]:
         query = tool_input.tool_args["query"].strip()
+        filters = {key: tool_input.tool_args[key] for key in ("category", "time_range") if key in tool_input.tool_args}
+        attempts = [filters]
+        if "time_range" in filters:
+            attempts.append({key: value for key, value in filters.items() if key != "time_range"})
+        if filters.get("category") == "news":
+            attempts.append({})
         try:
-            results = await self.backend.async_search(query)
+            for applied_filters in attempts:
+                results = await self.backend.async_search(query, **applied_filters)
+                if results:
+                    break
         except SearchBackendError:
             return {
                 "success": False,
                 "status": "retrieval_error",
                 "error": self.translations.error(TRANSLATION_ERROR_WEB_SEARCH),
             }
-        return {"success": True, "results": [result.to_dict() for result in results]}
+        return {
+            "success": True,
+            "status": "ok" if results else "no_matches",
+            "query": query,
+            "requested_filters": filters,
+            "applied_filters": applied_filters,
+            "results": [result.to_dict() for result in results],
+        }

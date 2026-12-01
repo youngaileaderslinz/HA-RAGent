@@ -24,5 +24,7 @@ class ABaseSearchBackend(ABC):
         """Return an error message if the configured provider is unavailable."""
 
     @abstractmethod
-    async def async_search(self, query: str) -> list[SearchResult]:
+    async def async_search(
+        self, query: str, *, category: str | None = None, time_range: str | None = None,
+    ) -> list[SearchResult]:
         """Return search results or raise SearchBackendError."""

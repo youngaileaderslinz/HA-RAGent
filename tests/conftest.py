@@ -2,7 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from homeassistant.components import conversation
 from homeassistant.helpers import area_registry, floor_registry
+from homeassistant.helpers import llm
 
 from custom_components.ha_ragent.src.const import (
     CONF_MAX_DEVICES_TO_EXTRACT,
@@ -22,6 +24,24 @@ from custom_components.ha_ragent.src.models.embedding.tool_embedding import LlmT
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+
+
+@pytest.fixture
+def tool_result_content():
+    """Build raw tool-result content for the installed Home Assistant version."""
+    def create(*, agent_id, tool_call_id, tool_name, tool_result):
+        fields = {
+            "agent_id": agent_id,
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+        }
+        if "result" in conversation.ToolResultContent.__dataclass_fields__:
+            fields["result"] = llm.ToolResult(data=tool_result)
+        else:
+            fields["tool_result"] = tool_result
+        return conversation.ToolResultContent(**fields)
+
+    return create
 
 
 @pytest.fixture(autouse=True)

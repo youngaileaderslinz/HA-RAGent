@@ -76,6 +76,7 @@ from custom_components.ha_ragent.src.const import (
     TRACE,
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
     TRANSLATION_PROMPT_SEARCH_STALLED,
+    TRANSLATION_PROMPT_WEB_SEARCH,
     TRANSLATION_PROMPT_PERSONA,
     TRANSLATION_PROMPT_AREAS,
     TRANSLATION_PROMPT_DEVICES,
@@ -209,11 +210,15 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         floor_name: str | None,
         is_scheduled_request: bool = False,
         scheduled_context: ScheduledContext | None = None,
+        web_search_enabled: bool = False,
     ) -> tuple[str, str] | None:
         """Render stable rules and the current Home Assistant state separately."""
         try:
             rule_template = get_setting_value(CONF_RULE_PROMPT, self.runtime_options)
             state_template = get_setting_value(CONF_STATE_PROMPT, self.runtime_options)
+            if not web_search_enabled:
+                rule_template = rule_template.replace("<web_search_prompt>", "")
+                state_template = state_template.replace("<web_search_prompt>", "")
             context = {
                 "device_list": devices,
                 "memory_list": memories,
@@ -221,6 +226,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 "area_name": area_name,
                 "floor_name": floor_name,
                 "max_retries": get_setting_value(CONF_MAX_TOOL_CALL_ITERATIONS, self.runtime_options),
+                "web_search_enabled": web_search_enabled,
             }
             rule_prompt = Template(
                 self.build_base_prompt_template(self.entry.translations, rule_template), self.hass
@@ -314,6 +320,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         max_tool_call_iterations = get_setting_value(CONF_MAX_TOOL_CALL_ITERATIONS, self.runtime_options)
         tool_helper = ToolHelper(self.hass, tool_list)
         exposed_tool_names = {tool.name for tool in tool_list}
+        web_search_available = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME] in exposed_tool_names
 
         formatted_index = 0
         formatted_messages: list[ChatMessage] = []
@@ -335,6 +342,23 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 )
             )
             formatted_index = len(history_manager.message_history)
+
+            if idx == 0 and web_search_available:
+                previous_users = [index for index, message in enumerate(formatted_messages[:-1])
+                                  if message["role"] == "user"]
+                if previous_users:
+                    previous_turn = previous_users[-1]
+                    if any(
+                        message["role"] == "tool"
+                        and message.get("tool_name") == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+                        for message in formatted_messages[previous_turn:-1]
+                    ):
+                        # Keep the latest web exchange after the state snapshot.
+                        # Otherwise a backend's user-context block can make
+                        # "the first one" refer to a device instead of a source.
+                        for index in range(len(formatted_messages) - 2, previous_turn, -1):
+                            if formatted_messages[index]["role"] == "system":
+                                formatted_messages.insert(previous_turn, formatted_messages.pop(index))
 
             tool_calls_in_iteration = []
             executed_signatures_in_iteration: set[str] = set()
@@ -360,7 +384,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     dict(self.subentry.data),
                     request_messages,
                     request_tools,
-                ))
+                ), omit_links=web_search_available)
                 async with aclosing(response_stream.async_deltas()) as deltas:
                     if hasattr(chat_log, "async_add_delta_content_stream"):
                         async for _ in chat_log.async_add_delta_content_stream(user_input.agent_id, deltas):
@@ -796,6 +820,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     floor_name=current_floor_name,
                     is_scheduled_request=is_scheduled_request,
                     scheduled_context=scheduled_context,
+                    web_search_enabled=any(
+                        tool.name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+                        for tool in retrieved_tools
+                    ),
                 )
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Rule and state prompt rendering")
 
@@ -869,4 +897,5 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         prompt_template = prompt_template.replace("<devices_prompt>", translations.prompt(TRANSLATION_PROMPT_DEVICES))
         prompt_template = prompt_template.replace("<memories_context_prompt>", translations.prompt(TRANSLATION_PROMPT_MEMORIES))
         prompt_template = prompt_template.replace("<instruction_prompt>", translations.prompt(TRANSLATION_PROMPT_INSTRUCTIONS))
+        prompt_template = prompt_template.replace("<web_search_prompt>", translations.prompt(TRANSLATION_PROMPT_WEB_SEARCH))
         return prompt_template
