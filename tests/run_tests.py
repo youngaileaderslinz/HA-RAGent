@@ -9,6 +9,8 @@ from pathlib import Path
 
 CONTAINER_NAME = "homeassistant"
 CONTAINER_TESTS_PATH = "/config/tests"
+CONTAINER_TEST_DEPENDENCIES_PATH = "/tmp/ha-ragent-test-dependencies"
+CONTAINER_PYTHONPATH = f"{CONTAINER_TEST_DEPENDENCIES_PATH}:/config"
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 HOST_TESTS_PATH = REPOSITORY_ROOT / "tests"
 
@@ -40,11 +42,35 @@ def setup_environment() -> None:
         shutil.copytree(HOST_TESTS_PATH, staged_tests_path, ignore=shutil.ignore_patterns(".pytest_cache", "__pycache__", "*.pyc"))
         run("docker", "cp", str(staged_tests_path), f"{CONTAINER_NAME}:/config/")
 
+def ensure_pytest_is_available() -> None:
+    """Install pytest separately from Home Assistant's packages when needed."""
+    status = subprocess.run(
+        [
+            "docker", "exec", "-e", f"PYTHONPATH={CONTAINER_PYTHONPATH}",
+            CONTAINER_NAME, "python", "-c", "import pytest",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode:
+        print("Installing pytest for container tests...", flush=True)
+        run(
+            "docker", "exec", CONTAINER_NAME, "python", "-m", "pip", "install",
+            "--target", CONTAINER_TEST_DEPENDENCIES_PATH, "pytest",
+        )
+
+
 def run_tests_in_container() -> None:
     """Run pytest inside the Home Assistant Docker container."""
-    run("docker", "exec", CONTAINER_NAME, "python", "-m", "pytest", "--color=yes", CONTAINER_TESTS_PATH, ' '.join(sys.argv[1:]))
+    run(
+        "docker", "exec", "-e", f"PYTHONPATH={CONTAINER_PYTHONPATH}",
+        CONTAINER_NAME, "python", "-m", "pytest", "--color=yes",
+        CONTAINER_TESTS_PATH, *sys.argv[1:],
+    )
 
 if __name__ == "__main__":
     verify_container_is_running()
     setup_environment()
+    ensure_pytest_is_available()
     run_tests_in_container()
