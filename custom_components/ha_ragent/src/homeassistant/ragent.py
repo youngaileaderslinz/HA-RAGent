@@ -77,6 +77,7 @@ from custom_components.ha_ragent.src.const import (
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
     TRANSLATION_PROMPT_SEARCH_STALLED,
     TRANSLATION_PROMPT_WEB_SEARCH,
+    TRANSLATION_PROMPT_WEB_SEARCH_NO_PROGRESS,
     TRANSLATION_PROMPT_PERSONA,
     TRANSLATION_PROMPT_AREAS,
     TRANSLATION_PROMPT_DEVICES,
@@ -328,6 +329,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         failed_signatures: set[str] = set()
         completed_search_signatures: set[str] = set()
         seen_search_results: set[str] = set()
+        seen_web_results: set[str] = set()
+        web_search_guidance = ""
         stalled_search_iterations = 0
         final_response_only = False
         tool_calls_overall: List[Tuple[llm.ToolInput, Any]] = []
@@ -367,8 +370,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
             try:
                 request_tools = [] if final_response_only else tool_list
                 request_messages = formatted_messages
+                if web_search_guidance:
+                    request_messages = [*request_messages, ChatMessage(role="system", content=web_search_guidance)]
                 if final_response_only:
-                    request_messages = [*formatted_messages, ChatMessage(
+                    request_messages = [*request_messages, ChatMessage(
                         role="system", content=self.entry.translations.prompt(TRANSLATION_PROMPT_SEARCH_STALLED),
                     )]
                 _logger.log_payload(
@@ -493,6 +498,19 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                             tool_result = await llm_api.async_call_tool(sanitized_tool_call)
                             parsed_tool_result = tool_helper.parse_tool_results(tool_result)
                             tool_succeeded = MessageHelper.tool_result_succeeded(parsed_tool_result)
+                            if is_web_search and tool_succeeded:
+                                # Compare evidence, not query wording or ranking. Keep
+                                # tools available so the model can change strategy.
+                                web_results = {
+                                    json.dumps(result, sort_keys=True, default=str)
+                                    for result in parsed_tool_result.get("results", [])
+                                }
+                                new_result_count = len(web_results - seen_web_results)
+                                seen_web_results.update(web_results)
+                                parsed_tool_result = {**parsed_tool_result, "new_result_count": new_result_count}
+                                web_search_guidance = "" if new_result_count else self.entry.translations.prompt(
+                                    TRANSLATION_PROMPT_WEB_SEARCH_NO_PROGRESS,
+                                )
                             history_candidates = None
                             if is_search_tool:
                                 if not tool_succeeded:

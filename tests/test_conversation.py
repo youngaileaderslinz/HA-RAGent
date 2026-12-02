@@ -148,6 +148,64 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
     assert "example.test" not in "".join(delta["content"] for delta in streamed_deltas)
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_web_search_reports_repeated_evidence_without_disabling_tools(language):
+    translations = RAGentTranslations.default(language)
+    name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+    first = {"title": "Company", "url": "https://example.test/", "snippet": "Company background"}
+    second = {"title": "Drivers", "url": "https://example.test/drivers", "snippet": "Download drivers"}
+    updated = {**first, "snippet": "New information about the robotics model"}
+    results = [[first, second], [second, first], [first], [updated], [], [first, second]]
+    api = SimpleNamespace(async_call_tool=AsyncMock(side_effect=[
+        {"success": True, "status": "ok" if items else "no_matches", "results": items,
+         "query": f"robotics query {index}", "requested_filters": {}, "applied_filters": {}}
+        for index, items in enumerate(results)
+    ]))
+    requests = []
+
+    async def send(_config, messages, tools):
+        requests.append(messages[:])
+        # Repeated evidence is feedback, never a reason to remove tools.
+        assert [tool.name for tool in tools] == [name]
+        if len(requests) in (6, 8):
+            yield "I could not verify that version from the available sources."
+        else:
+            yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": {
+                "query": f"robotics query {len(requests)}",
+                "category": "news" if len(requests) == 1 else "general",
+            }}) + "\n```"
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 10},
+        entry=SimpleNamespace(translations=translations, llm_backend=SimpleNamespace(async_send_chat_request=send)),
+    )
+    history = HistoryManager({})
+    chat_log = SimpleNamespace(content=[])
+    for text in ("Explain this robotics model", "Check for updated information"):
+        history.append_message(ragent_module.conversation.UserContent(content=text))
+        result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+            agent, api, SimpleNamespace(text=text, agent_id="agent", language=language, conversation_id="web"),
+            [LlmTool(name, "Search the web", parameters={"type": "object"})],
+            chat_log, history, [], text, ContinuityContext(),
+        ))
+        assert result.response.error_code is None
+
+    outputs = [message["content"] for message in requests[-1] if message["role"] == "tool"]
+    assert [output["new_result_count"] for output in outputs] == [2, 0, 0, 1, 0, 2]
+    assert all("search_guidance" not in output for output in outputs)
+    assert outputs[3]["results"] == [updated]
+    assert outputs[4]["status"] == "no_matches"
+    guidance = translations.prompt("WEB_SEARCH_NO_PROGRESS_PROMPT")
+    assert [
+        any(message["role"] == "system" and message["content"] == guidance for message in messages)
+        for messages in requests
+    ] == [False, False, True, True, False, True, False, False]
+    assert not any(isinstance(message, ragent_module.conversation.SystemContent) for message in chat_log.content)
+    assert api.async_call_tool.await_count == 6
+    assert len(requests) == 8
+
+
 @pytest.mark.parametrize("scenario,requests_expected,searches_expected,final_only", [
     ("repeat", 4, 1, True),
     ("invalid", 4, 1, True),

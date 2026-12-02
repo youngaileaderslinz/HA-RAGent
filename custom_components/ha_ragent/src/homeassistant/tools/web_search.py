@@ -23,7 +23,7 @@ class RAGentWebSearchTool(RAGentTool):
         probatio.Required("query", description="Search terms for the public web."): probatio.All(
             str, probatio.Length(min=1, max=_max_query_chars), probatio.Match(r"^\s*\S"),
         ),
-        probatio.Optional("category", description="Use news for news articles, general for other web pages."): probatio.In(("general", "news")),
+        probatio.Optional("category", description="Use general for explanations and background; news for news articles."): probatio.In(("general", "news")),
         probatio.Optional("time_range", description="Limit recent results to day, month or year. Use day for latest news."): probatio.In(("day", "month", "year")),
     })
 
