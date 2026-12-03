@@ -204,5 +204,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 dev/containers/
+tests/system/results/
 
 .vscode/

@@ -13,7 +13,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     import tests
 
 from custom_components.ha_ragent.src.backends.database.base_backend import ABaseDbBackend
