@@ -44,30 +44,37 @@ class DeviceRanker:
         """Find whole area names, aliases and floor-qualified room names in a request."""
         query_text = f" {SourceRanker.normalize(query)} "
         floor = SourceRanker.normalize(current_floor)
-        direct_matches: set[str] = set()
-        short_matches: dict[str, dict[str, str]] = {}
+        direct_matches: dict[str, dict[str, set[str]]] = {}
+        short_matches: dict[str, dict[str, set[str]]] = {}
         directly_named_shorts: set[str] = set()
         for device in devices:
             if not device.area_name:
                 continue
             area = device.area_name.casefold()
             shorthand = SourceRanker.short_area_name(device.area_name, device.floor_name)
+            floors = {SourceRanker.normalize(name) for name in (device.floor_name, *(device.floor_aliases or ())) if name}
             names = (device.area_name, *(device.area_aliases or ()))
-            if any(name and f" {SourceRanker.normalize(name)} " in query_text for name in names):
-                direct_matches.add(area)
-                directly_named_shorts.add(shorthand)
+            for name in names:
+                normalized = SourceRanker.normalize(name)
+                if normalized and f" {normalized} " in query_text:
+                    direct_matches.setdefault(normalized, {}).setdefault(area, set()).update(floors)
+                    directly_named_shorts.add(shorthand)
             if shorthand and f" {shorthand} " in query_text:
-                short_matches.setdefault(shorthand, {})[area] = SourceRanker.normalize(device.floor_name)
+                short_matches.setdefault(shorthand, {}).setdefault(area, set()).update(floors)
+
+        def qualified(matches: dict[str, set[str]]) -> Iterable[str]:
+            on_named_floors = [area for area, names in matches.items()
+                               if any(f" {name} " in query_text for name in names)]
+            on_current_floor = [area for area, names in matches.items() if floor and floor in names]
+            preferred = on_current_floor if len(on_current_floor) == 1 else matches
+            return on_named_floors or preferred
+
+        result = {area for matches in direct_matches.values() for area in qualified(matches)}
         for shorthand, matches in short_matches.items():
             if shorthand in directly_named_shorts:
                 continue
-            on_named_floors = [
-                area for area, area_floor in matches.items() if f" {area_floor} " in query_text
-            ]
-            on_current_floor = [area for area, area_floor in matches.items() if area_floor == floor]
-            preferred = on_current_floor if len(on_current_floor) == 1 else matches
-            direct_matches.update(on_named_floors or preferred)
-        return direct_matches
+            result.update(qualified(matches))
+        return result
 
     @staticmethod
     def locationless_names(device: Any, names: Iterable[str] | None = None) -> set[frozenset[str]]:
@@ -81,13 +88,39 @@ class DeviceRanker:
             *(value("area_aliases", ()) or ()), *(value("floor_aliases", ()) or ()),
         )
         result = set()
+        domains = value("domain", ()) or ()
+        if isinstance(domains, str):
+            domains = (domains,)
         for name in names if names is not None else (value("friendly_name", ""), *aliases):
             text = f" {SourceRanker.normalize(name or '')} "
             for location in sorted((SourceRanker.normalize(value) for value in locations if value), key=len, reverse=True):
                 text = text.replace(f" {location} ", " ")
             if text.strip():
-                result.add(frozenset(text.split()))
+                normalized = text.strip()
+                result.add(frozenset(normalized.split()))
+                # Integrations may append the platform to a friendly name.
+                # Preserve the full type too: 'ceiling light' is meaningful.
+                for domain in domains:
+                    suffix = " " + SourceRanker.normalize(domain)
+                    if normalized.endswith(suffix):
+                        base = normalized[:-len(suffix)].strip()
+                        if base:
+                            result.add(frozenset(base.split()))
         return result
+
+    @staticmethod
+    def _matched_type_words(words: set[str], signatures: Iterable[frozenset[str]], *, fuzzy: bool = True) -> set[str]:
+        """Match metadata type words without making short connectors identities."""
+        signatures = tuple(signatures)
+        vocabulary = {word for signature in signatures for word in signature}
+        short_types = {next(iter(signature)) for signature in signatures if len(signature) == 1}
+        return {word for word in vocabulary if (
+            word in words and (len(word) >= 3 or word in short_types)
+        ) or (
+            fuzzy and len(word) >= 3 and not SourceRanker.has_numeric_token(word)
+            and any(len(part) >= 3 and not SourceRanker.has_numeric_token(part)
+                    and SourceRanker.match_scores(part, [word])[1] >= 0.6 for part in words)
+        )}
 
     @classmethod
     def room_followup_candidates(
@@ -110,52 +143,55 @@ class DeviceRanker:
             query_text = query_text.replace(f" {location} ", " ")
         query_words = set(query_text.split())
         signatures = {device.id: cls.locationless_names(device) for device in catalog.values()}
-        type_words = {word for values in signatures.values() for signature in values for word in signature}
         # A new named type takes precedence, including types absent from the
         # requested room. Never replace an explicit sensor/fan request with a lamp.
         # Close word forms also suppress extrapolation: a request for all
         # "lights" must not inherit an individual lamp from the previous room.
-        if query_words & type_words or any(
-            SourceRanker.match_scores(word, [value])[1] >= 0.6
-            for word in query_words if len(word) >= 3
-            for value in type_words if len(value) >= 3
-        ):
+        all_signatures = [signature for values in signatures.values() for signature in values]
+        if cls._matched_type_words(query_words, all_signatures):
             return []
-        if not templates:
-            # Read-only exchanges may have no action tool results. Resolve a
-            # uniquely named historical type without treating it as an action.
-            for request in requests:
-                requested_areas = cls.requested_areas(request, catalog.values())
-                text = f" {SourceRanker.normalize(request)} "
-                for location in sorted((SourceRanker.normalize(value) for value in locations), key=len, reverse=True):
-                    text = text.replace(f" {location} ", " ")
-                words = set(text.split())
-                if not requested_areas:
-                    scores = [(max((len(words & value) for value in signatures[device.id]), default=0), device)
-                              for device in catalog.values()]
-                    best = max((score for score, _device in scores), default=0)
-                    matches = [device for score, device in scores if score == best and score > 0]
-                    if matches:
-                        common = set(signatures[matches[0].id])
-                        for device in matches[1:]:
-                            common.intersection_update(signatures[device.id])
-                        if common and all(set(device.domain or ()) == set(matches[0].domain or ()) for device in matches):
-                            templates = matches
-                    continue
-                resolved = []
-                for area in requested_areas:
-                    scores = [(max((len(words & value) for value in signatures[device.id]), default=0), device)
-                              for device in catalog.values() if (device.area_name or "").casefold() == area]
-                    best = max((score for score, _device in scores), default=0)
-                    matches = [device for score, device in scores if score == best and score > 0]
-                    if len(matches) != 1:
+        # A newer explicit type can supersede an older successful action.
+        # Walk newest first; ambiguity in that type must not revive an old one.
+        for request in reversed(requests):
+            requested_areas = cls.requested_areas(request, catalog.values())
+            text = f" {SourceRanker.normalize(request)} "
+            for location in sorted((SourceRanker.normalize(value) for value in locations), key=len, reverse=True):
+                text = text.replace(f" {location} ", " ")
+            words = cls._matched_type_words(set(text.split()), all_signatures)
+            if not words:
+                continue
+            if not requested_areas:
+                scores = [(max((len(words & value) for value in signatures[device.id]), default=0), device)
+                          for device in catalog.values()]
+                best = max((score for score, _device in scores), default=0)
+                matches = [device for score, device in scores if score == best and score > 0]
+                if matches:
+                    common = set(signatures[matches[0].id])
+                    for device in matches[1:]:
+                        common.intersection_update(signatures[device.id])
+                    if common and all(set(device.domain or ()) == set(matches[0].domain or ()) for device in matches):
+                        templates = matches
                         break
-                    resolved.append(matches[0])
-                else:
-                    if resolved:
-                        templates = resolved
-            if not templates:
                 return []
+            resolved = []
+            for area in requested_areas:
+                scores = [(max((len(words & value) for value in signatures[device.id]), default=0), device)
+                          for device in catalog.values() if (device.area_name or "").casefold() == area]
+                best = max((score for score, _device in scores), default=0)
+                matches = [device for score, device in scores if score == best and score > 0]
+                if len(matches) != 1:
+                    return []
+                resolved.append(matches[0])
+            else:
+                if resolved:
+                    # Do not narrow a confirmed multi-device group merely
+                    # because only one of its names contains 'light'.
+                    if not (len(templates) > 1 and len(resolved) < len(templates)
+                            and {device.id for device in resolved} & previous):
+                        templates = resolved
+                    break
+        if not templates:
+            return []
         matches: dict[str, T] = {}
         for area in sorted(areas):
             resolved = []
@@ -185,22 +221,20 @@ class DeviceRanker:
         ):
             return []
         query_words = set(SourceRanker.normalize(query).split())
-        if any(query_words & signature for device in catalog.values()
-               for signature in DeviceRanker.locationless_names(device)):
+        if DeviceRanker._matched_type_words(query_words, (
+            signature for device in catalog.values() for signature in DeviceRanker.locationless_names(device)
+        ), fuzzy=False):
             return []
         readings = [device for device in catalog.values() if set(device.domain or ()) & {"sensor", "binary_sensor"}]
         signatures = {device.id: DeviceRanker.locationless_names(device) for device in readings}
-        type_words = {word for values in signatures.values() for signature in values for word in signature}
+        all_signatures = [signature for values in signatures.values() for signature in values]
         references: dict[str, T] = {}
         shared_types: set[frozenset[str]] | None = None
         batches = 0
         for request in reversed(tuple(requests)):
             areas = DeviceRanker.requested_areas(request, catalog.values())
             words = set(SourceRanker.normalize(request).split())
-            matched_words = {word for word in type_words if word in words or (
-                len(word) >= 3 and any(len(part) >= 3 and SourceRanker.match_scores(part, [word])[1] >= 0.6
-                                      for part in words)
-            )}
+            matched_words = DeviceRanker._matched_type_words(words, all_signatures)
             matches = []
             for area in sorted(areas):
                 # Whole-name/type tokens establish a unique reading in each
@@ -709,6 +743,20 @@ class DeviceRanker:
         # related device. Change only selections missing scoped identities;
         # preserve the ordinary ranking when all named targets are present.
         scoped_keys = {key for key, device in devices_by_key.items() if DeviceRanker._device_identity(query, device)[1]}
+        query_text = f" {SourceRanker.normalize(query)} "
+        alias_owners: dict[str, set[str]] = {}
+        for candidate_key, device in devices_by_key.items():
+            aliases = SourceRanker.candidate_value(device, "aliases", ()) or ()
+            if isinstance(aliases, str):
+                aliases = (aliases,)
+            for alias in aliases:
+                normalized = SourceRanker.normalize(alias)
+                if (normalized and f" {normalized} " in query_text
+                        and DeviceRanker.locationless_names(device, (alias,))):
+                    alias_owners.setdefault(normalized, set()).add(candidate_key)
+        # A registered nickname may uniquely name a target without containing
+        # a room, e.g. 'Garagentor'. Shared type aliases remain ambiguous.
+        scoped_keys.update(next(iter(owners)) for owners in alias_owners.values() if len(owners) == 1)
         if 0 < len(scoped_keys) <= ceiling and not scoped_keys <= selected_keys:
             for candidate_key, device in devices_by_key.items():
                 if candidate_key not in scoped_keys or candidate_key in selected_keys:
@@ -790,6 +838,19 @@ class DeviceRanker:
                 scoped_name = scoped_name[:-len(suffix)]
         if DeviceRanker.locationless_names(device, (scoped_name,)) and literal(scoped_name):
             return 1.5, True
+        for alias in aliases:
+            types = DeviceRanker.locationless_names(device, (alias,))
+            if not literal(alias) or not types:
+                continue
+            locations = (
+                SourceRanker.candidate_value(device, "area_name", "") or SourceRanker.candidate_value(device, "area", ""),
+                *(SourceRanker.candidate_value(device, "area_aliases", ()) or ()),
+            )
+            alias_text = f" {SourceRanker.normalize(alias)} "
+            if any(location and f" {SourceRanker.normalize(location)} " in alias_text for location in locations):
+                # A literal translated alias containing its registered room
+                # has the same scope as a literal English friendly name.
+                return 2.0, True
         if any(literal(alias) and DeviceRanker.locationless_names(device, (alias,)) for alias in aliases):
             return 1.0, False
         # Area/floor names already have a separate ranking signal. Counting
