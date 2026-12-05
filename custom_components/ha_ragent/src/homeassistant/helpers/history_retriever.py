@@ -85,6 +85,10 @@ class HistoryRetriever:
                     normalized = str(value).casefold()
                     target[normalized] = max(target.get(normalized, 0.0), weight)
         recent_contexts = sorted(selected_contexts, key=lambda item: item[0].created_at or 0.0, reverse=True)
+        continuity.requests = tuple(context.text for context, _weight in reversed(recent_contexts))
+        continuity.latest_target_groups = next(
+            (context.target_groups for context, _weight in recent_contexts if context.target_groups), (),
+        )
         continuity.target_groups = [
             (group, weight) for context, weight in recent_contexts for group in context.target_groups
         ]

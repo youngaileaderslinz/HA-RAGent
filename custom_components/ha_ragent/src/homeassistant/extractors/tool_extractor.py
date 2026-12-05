@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
 from collections.abc import Iterable
+from copy import deepcopy
 from typing import Any, List, Tuple
 
 import probatio
@@ -34,6 +35,7 @@ from custom_components.ha_ragent.src.models.embedding.schema_constraints import 
 from custom_components.ha_ragent.src.homeassistant.ragent_api import resolve_llm_api_id
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
 from custom_components.ha_ragent.src.utils import get_setting_value
+from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 _logger = BaseLogger(__name__)
 
@@ -132,6 +134,13 @@ class ToolExtractor:
         return default
 
     @classmethod
+    def _unwrapped_tool(cls, tool: Any) -> Any:
+        """Read declared intent metadata through HA's namespace adapter."""
+        while isinstance(tool, getattr(llm, "NamespacedTool", ())):
+            tool = tool.tool
+        return tool
+
+    @classmethod
     def extract_tool_metadata(cls, tool: Any, parameters: Any) -> ToolMetadata:
         """Build capability metadata from explicit tool metadata and schema only."""
         metadata = ToolMetadata()
@@ -143,9 +152,10 @@ class ToolExtractor:
         metadata.is_area_aware = "area" in properties or "floor" in properties
         metadata.is_device_class_aware = "device_class" in properties
 
-        source = getattr(tool, "metadata", None)
+        declared_tool = cls._unwrapped_tool(tool)
+        source = getattr(declared_tool, "metadata", None)
         action = cls._metadata_value(source, "canonical_action", "action", "capability_id", default="")
-        if not action and (intent_type := getattr(tool, "intent_type", "")):
+        if not action and (intent_type := getattr(declared_tool, "intent_type", "")):
             parts = split_canonical_name(intent_type)
             action = "_".join(parts[1:] if parts[:1] == ("hass",) else parts)
         if not action:
@@ -224,6 +234,31 @@ class ToolExtractor:
         return parameters
 
     @classmethod
+    def _parameters_for_prompt(cls, parameters: dict, metadata: ToolMetadata, translations: Any) -> dict:
+        """Clarify HA targeting fields without changing the execution schema."""
+        if not isinstance(translations, RAGentTranslations) or not (
+            metadata.is_domain_aware or metadata.is_device_class_aware
+        ):
+            return parameters
+        properties = parameters.get("properties", {})
+        if not isinstance(properties, dict):
+            return parameters
+        hints = {}
+        for name, value in properties.items():
+            if not isinstance(value, dict):
+                continue
+            key = "name_single" if name == "name" and value.get("type") == "string" else name
+            description = translations.get("Tool parameters", key)
+            if description:
+                hints[name] = description
+        if not hints:
+            return parameters
+        result = deepcopy(parameters)
+        for name, description in hints.items():
+            result["properties"][name]["description"] = description
+        return result
+
+    @classmethod
     def tools_from_api(cls, llm_api: Any, names: Iterable[str]) -> list[LlmTool]:
         """Convert selected tools using the active API's current schemas."""
         requested_names = dict.fromkeys(names)
@@ -247,6 +282,8 @@ class ToolExtractor:
             except Exception as err:
                 _logger.log_string(logging.WARNING, f"Could not extract metadata for tool {name}: {err}")
                 metadata = ToolMetadata()
+            if isinstance(cls._unwrapped_tool(tool), getattr(llm, "IntentTool", ())):
+                parameters = cls._parameters_for_prompt(parameters, metadata, getattr(llm_api, "translations", None))
             result.append(LlmTool(
                 name=tool.name,
                 description=getattr(tool, "description", ""),

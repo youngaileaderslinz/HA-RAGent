@@ -47,6 +47,7 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
         entry = hass.data.get(DOMAIN, {}).get(entry_id)
         translations = getattr(entry, "translations", None)
         translations = translations or RAGentTranslations(llm_context.language or "en")
+        self.translations = translations
         self._scheduling_area = ""
         self._scheduling_floor = ""
         self._wrapped_api = wrapped_api
@@ -144,6 +145,8 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
         """Bind scoped custom tools to the RAGent configuration handling this turn."""
         entry = self.hass.data.get(DOMAIN, {}).get(entry_id)
         translations = getattr(entry, "translations", None)
+        if translations is not None:
+            self.translations = translations
         for tool in self.tools:
             if translations is not None and hasattr(tool, "translations"):
                 tool.translations = translations

@@ -38,6 +38,9 @@ class ConversationRetriever:
         self.entry_id = entry_id
         self.subentry_id = subentry_id
         self.subentry = subentry
+        self.missing_requested_areas: set[str] = set()
+        self.follow_up_devices: list[Device] = []
+        self.reading_reference_devices: list[Device] = []
 
     def _options(self, retrieval_method: str) -> dict:
         """Make the mode explicit at the retrieval boundary."""
@@ -75,6 +78,19 @@ class ConversationRetriever:
         query_areas = DeviceRanker.requested_areas(
             query, [*lexical, *(result.item for result in scored)], current_floor,
         ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else set()
+        catalog = [*lexical, *(result.item for result in scored)]
+        analogues = DeviceRanker.room_followup_candidates(
+            query, catalog, continuity.latest_target_groups, query_areas, continuity.requests,
+        ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else []
+        analogue_ids = {device.id for device in analogues}
+        reading_references = DeviceRanker.recent_reading_candidates(
+            query, catalog, continuity.related_requests,
+        ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else []
+        reading_reference_ids = {device.id for device in reading_references}
+        history_areas = DeviceRanker.requested_areas(
+            " ".join(continuity.requests), catalog, current_floor,
+        ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else set()
+        history_locations = ContinuityContext(areas={area: 1.0 for area in history_areas})
 
         def identity(device: Device) -> float:
             return 2.0 * DeviceRanker.device_target_score(query, device)
@@ -88,11 +104,13 @@ class ConversationRetriever:
             if query_areas and not location(device):
                 return 0.0
             return (continuity.entity_score(device) + continuity.area_score(device)
-                    + continuity.ambiguous_entity_score(device))
+                    + continuity.ambiguous_entity_score(device) + history_locations.area_score(device))
 
         def preserve_score(device: Device) -> float:
             if query_areas and not location(device):
                 return 0.0
+            if device.id in analogue_ids or device.id in reading_reference_ids:
+                return 1.0
             return continuity.successful_target_score(device)
 
         evidence: dict[str, dict[str, float]] = {}
@@ -115,10 +133,16 @@ class ConversationRetriever:
             confirmed_score=preserve_score,
             ranking_evidence=evidence,
         )
-        return DeviceRanker.select_device_candidates(
+        selected = DeviceRanker.select_device_candidates(
             query, ranked, minimum, maximum, confidence, preferred_areas=query_areas,
             preserve_score=preserve_score,
         )
+        self.missing_requested_areas = query_areas - {
+            (device.area_name or "").casefold() for device in selected
+        }
+        self.follow_up_devices = [device for device in selected if device.id in analogue_ids]
+        self.reading_reference_devices = [device for device in selected if device.id in reading_reference_ids]
+        return selected
 
     async def async_retrieve_search_devices(
         self, embedding: QueryEmbedding, query: str, *, minimum: int, maximum: int,
@@ -194,6 +218,7 @@ class ConversationRetriever:
         maximum: int,
         retrieval_method: str,
         llm_api: Any | None = None,
+        continuity: ContinuityContext | None = None,
     ) -> list[LlmTool]:
         """Return required tools first, then retrieve optional tools independently."""
         required_tools = self._required_tools(llm_api) if llm_api is not None else []
@@ -223,6 +248,22 @@ class ConversationRetriever:
         required = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES)
         scored = [result for result in scored if result.item.name not in required]
         lexical = [tool for tool in lexical if tool.name not in required]
+        # Startup discovery can include tools (notably satellite timers) that
+        # are unavailable to this conversation's live API. Never advertise them
+        # merely because an old embedding exists.
+        live_tools = getattr(llm_api, "tools", None) if llm_api is not None else None
+        if isinstance(live_tools, (list, tuple)):
+            live_names = {tool.name for tool in live_tools}
+            scored = [result for result in scored if result.item.name in live_names]
+            lexical = [tool for tool in lexical if tool.name in live_names]
+
+        def live_selection(tools: list[LlmTool]) -> list[LlmTool]:
+            if not isinstance(live_tools, (list, tuple)):
+                return tools
+            from custom_components.ha_ragent.src.homeassistant.extractors.tool_extractor import ToolExtractor
+
+            return ToolExtractor.tools_from_api(llm_api, [tool.name for tool in tools])
+
         evidence: dict[str, dict[str, float]] = {}
         ranked = await asyncio.to_thread(
             ToolRanker.rank_tool_candidates,
@@ -235,7 +276,7 @@ class ConversationRetriever:
             retrieval_method=retrieval_method,
         )
         if retrieval_method != RETRIEVAL_METHOD_AUTOMATIC:
-            return [*required_tools, *ranked[:maximum]]
+            return [*required_tools, *live_selection(ranked[:maximum])]
         confidence = ToolRanker.tool_search_confidence_details(
             ranked,
             query,
@@ -254,7 +295,45 @@ class ConversationRetriever:
                 gap_threshold=TOOL_SELECTION_GAP_THRESHOLD,
                 preserve_signals=set(),
             ))
-        selected = [tool for tool in ranked if tool.name in selected_names][:maximum]
+        # A joint embedding can favor the last operation in a compound request.
+        # Reserve one slot per explicitly matched declared action before pruning;
+        # this uses literal metadata, without language-specific command patterns.
+        explicit_actions: dict[str, LlmTool] = {}
+        for tool in ranked:
+            action = tool.canonical_action
+            if action and SourceRanker.match_scores(query, [action])[0] >= 0.9:
+                explicit_actions.setdefault(action, tool)
+        selected = list(explicit_actions.values())[:maximum]
+        if not explicit_actions and continuity is not None:
+            # A room-only continuation may have no action words to retrieve.
+            # Keep one successful device capability inside the existing budget;
+            # an explicit current action always takes precedence over history.
+            candidates = {tool.name.casefold(): tool for tool in [*lexical, *(result.item for result in scored)]}
+            if continuity.requests:
+                # A room clarification can still refer to an unfulfilled user
+                # request. Reserve at most one uniquely declared device action.
+                requested: dict[str, LlmTool] = {}
+                for tool in [*ranked, *candidates.values()]:
+                    action = tool.canonical_action
+                    if (action and tool.metadata and tool.metadata.is_domain_aware
+                            and SourceRanker.match_scores(continuity.requests[-1], [action])[0] >= 0.9):
+                        requested.setdefault(action, tool)
+                if len(requested) == 1:
+                    selected.append(next(iter(requested.values())))
+            recent_groups = continuity.latest_target_groups or tuple(group for group, _weight in continuity.target_groups)
+            for group in recent_groups:
+                previous = candidates.get(group.tool.casefold())
+                if group.entities and previous is not None and previous.metadata and previous.metadata.is_domain_aware:
+                    if len(selected) < maximum and all(tool.name != previous.name for tool in selected):
+                        selected.append(previous)
+                    break
+        selected_names_in_order = {tool.name for tool in selected}
+        for tool in ranked:
+            if len(selected) >= maximum:
+                break
+            if tool.name in selected_names and tool.name not in selected_names_in_order:
+                selected.append(tool)
+                selected_names_in_order.add(tool.name)
         known = {tool.name for tool in selected}
         for tool in ranked:
             if len(selected) >= min(maximum, minimum):
@@ -269,7 +348,7 @@ class ConversationRetriever:
             configured_maximum=maximum,
             selected_tools=[tool.name for tool in selected],
         )
-        return [*required_tools, *selected]
+        return [*required_tools, *live_selection(selected)]
     
     async def async_retrieve_memories(
         self,

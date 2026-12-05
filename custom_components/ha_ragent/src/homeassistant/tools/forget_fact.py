@@ -7,10 +7,12 @@ from custom_components.ha_ragent.src.homeassistant.tools.base_tool import RAGent
 from custom_components.ha_ragent.src.const import RAGENT_FORGET_TOOL_NAME, TRANSLATION_ERROR_MEMORY_ID_INVALID, TRANSLATION_ERROR_MEMORY_NOT_FOUND
 from custom_components.ha_ragent.src.homeassistant.helpers.memory_manager import MemoryManager
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 
 class RAGentForgetTool(RAGentTool):
     name = RAGENT_FORGET_TOOL_NAME
+    metadata = ToolMetadata(canonical_action="forget")
     parameters = probatio.Schema({probatio.Required("memory_id"): probatio.All(str, probatio.Match(r"^[0-9a-f]{16}$"))})
 
     def __init__(self, hass: HomeAssistant, entry_id: str, subentry_id: str, language: str | None = None) -> None:

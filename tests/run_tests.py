@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,11 @@ def setup_environment() -> None:
 
     with tempfile.TemporaryDirectory(prefix="ha-ragent-tests-") as temporary_directory:
         staged_tests_path = Path(temporary_directory) / "tests"
-        shutil.copytree(HOST_TESTS_PATH, staged_tests_path, ignore=shutil.ignore_patterns(".pytest_cache", "__pycache__", "*.pyc"))
+        shutil.copytree(HOST_TESTS_PATH, staged_tests_path, ignore=shutil.ignore_patterns(".pytest_cache", "__pycache__", "*.pyc", ".env", "results"))
+        shutil.copytree(
+            REPOSITORY_ROOT / "dev" / "devices", staged_tests_path / "system" / "devices",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
         run("docker", "cp", str(staged_tests_path), f"{CONTAINER_NAME}:/config/")
 
 def ensure_pytest_is_available() -> None:
@@ -61,16 +66,29 @@ def ensure_pytest_is_available() -> None:
         )
 
 
-def run_tests_in_container() -> None:
+def run_tests_in_container(suite: str, arguments: list[str]) -> None:
     """Run pytest inside the Home Assistant Docker container."""
     run(
         "docker", "exec", "-e", f"PYTHONPATH={CONTAINER_PYTHONPATH}",
         CONTAINER_NAME, "python", "-m", "pytest", "--color=yes",
-        CONTAINER_TESTS_PATH, *sys.argv[1:],
+        f"{CONTAINER_TESTS_PATH}/{suite}", *arguments,
     )
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run unit/integration suites in Docker or API system scenarios on the host.")
+    parser.add_argument("suite", nargs="?", default="unit", choices=("unit", "integration", "system", "all"))
+    options, arguments = parser.parse_known_args()
+    if options.suite in {"unit", "integration", "all"}:
+        verify_container_is_running()
+        setup_environment()
+        ensure_pytest_is_available()
+        suites = ("unit", "integration") if options.suite == "all" else (options.suite,)
+        for suite in suites:
+            run_tests_in_container(suite, arguments)
+    if options.suite in {"system", "all"}:
+        system_arguments = arguments if options.suite == "system" else []
+        run(sys.executable, str(HOST_TESTS_PATH / "system" / "run_scenarios.py"), *system_arguments)
+
+
 if __name__ == "__main__":
-    verify_container_is_running()
-    setup_environment()
-    ensure_pytest_is_available()
-    run_tests_in_container()
+    main()

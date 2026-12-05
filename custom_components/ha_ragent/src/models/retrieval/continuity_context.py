@@ -15,6 +15,9 @@ class ContinuityContext:
     actions: dict[str, float] = field(default_factory=dict)
     ambiguous_entities: dict[str, float] = field(default_factory=dict)
     target_groups: list[tuple[TargetGroup, float]] = field(default_factory=list)
+    latest_target_groups: tuple[TargetGroup, ...] = ()
+    requests: tuple[str, ...] = ()
+    related_requests: tuple[str, ...] = ()
 
     @staticmethod
     def _maximum(values: dict[str, float], candidates: list[str]) -> float:
@@ -43,6 +46,11 @@ class ContinuityContext:
     def successful_target_score(self, device: object) -> float:
         """Confirm only exact entity membership in a successful target group."""
         entity_id = str(getattr(device, "id", "") or "").casefold()
+        if self.latest_target_groups and not any(
+            entity_id in {value.casefold() for value in group.entities}
+            for group in self.latest_target_groups
+        ):
+            return 0.0
         best = 0.0
         for group, weight in self.target_groups:
             group_entities = {value.casefold() for value in group.entities}
