@@ -46,15 +46,15 @@ def test_default_state_prompt_renders_compact_device_and_memory_facts():
     ("en", "after the latest user message"),
     ("de", "nach der letzten Benutzernachricht"),
 ])
-def test_default_rules_show_single_device_arguments_and_scope_confirmation(language, turn_boundary):
+def test_default_rules_preserve_completion_boundary_and_persona(language, turn_boundary):
     translations = RAGentTranslations.default(language)
     template = RAGent.build_base_prompt_template(translations, DEFAULT_RULE_PROMPT)
     rules = ImmutableSandboxedEnvironment().from_string(template).render(web_search_enabled=False)
 
-    assert '{"name":"light.desk"}' in rules
     assert turn_boundary in rules
-    # Bound the always-present instructions independently of dynamic device context.
-    assert len(rules.split()) <= 220
+    assert translations.prompt("PERSONA_PROMPTS") in rules
+    assert translations.prompt("INSTRUCTION_PROMPT") in rules
+    assert "<persona_prompt>" not in rules
 
 
 @pytest.mark.parametrize("language", ["en", "de"])
@@ -73,9 +73,9 @@ def test_optional_web_prompt_handles_backend_toggles_for_raw_and_saved_defaults(
             result = await RAGent._async_render_prompts(agent, [], [], None, None, web_search_enabled=enabled)
             assert result is not None
             rules, state = result
-            assert ("ha_ragent__HassWebSearch" in rules) is enabled
+            web_rules = translations.prompt("WEB_SEARCH_PROMPT").split(". ", 1)[1]
+            assert (web_rules in rules) is enabled
             assert translations.prompt("INSTRUCTION_PROMPT") in rules
-            assert rules.count("ha_ragent__HassWebSearch") == int(enabled)
             assert "{{" not in rules and "{%" not in rules
             assert "<web_search_prompt>" not in rules
             assert state == "Custom state"

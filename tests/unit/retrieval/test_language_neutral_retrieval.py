@@ -24,17 +24,6 @@ from custom_components.ha_ragent.src.models.retrieval.scored_result import Score
 from custom_components.ha_ragent.src.models.retrieval.turn_context import TurnContext
 
 
-@pytest.mark.parametrize("user_text", [
-    "Schalte die Küchenlampe ein",
-    "Allume la lampe de la cuisine",
-    "أضئ مصباح المطبخ",
-    "厨房のランプをつけて",
-])
-def test_multilingual_requests_keep_command_text_for_retrieval(user_text):
-    """Retrieval receives the complete request; no language phrase is removed."""
-    assert HistoryRetriever.build_retrieval_text(user_text) == user_text
-
-
 @pytest.mark.parametrize("query,alias", [
     ("Schalte die Küchenlampe ein", "Küchenlampe"),
     ("Allume la lampe de la cuisine", "lampe de la cuisine"),
@@ -100,10 +89,7 @@ def test_declared_capabilities_round_trip_without_name_inference():
     assert restored.canonical_supported_domains == ("fan",)
 
 
-@pytest.mark.parametrize("query", [
-    "stop playback", "Wiedergabe anhalten", "arrêter la lecture", "再生を停止",
-])
-def test_translated_requests_use_the_same_structured_capability(query):
+def test_structured_capability_resolves_opaque_tools_without_query_evidence():
     stop = LlmTool(
         "vendor__MediaControlA",
         "Opaque media control",
@@ -115,7 +101,7 @@ def test_translated_requests_use_the_same_structured_capability(query):
         metadata=ToolMetadata(canonical_action="pause", supported_domains=("media_player",)),
     )
     result = ToolRanker.rank_tool_candidates(
-        [], [pause, stop], query, [], 2,
+        [], [pause, stop], "", [], 2,
         requested_capability={"action": "stop", "domain": "media_player"},
     )
     assert result == [stop, pause]

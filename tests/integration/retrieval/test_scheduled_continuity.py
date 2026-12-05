@@ -29,7 +29,7 @@ from custom_components.ha_ragent.src.models.retrieval.target_group import Target
 
 
 @pytest.mark.parametrize("mode", [RETRIEVAL_METHOD_LEXICAL, RETRIEVAL_METHOD_VECTOR])
-def test_scheduled_request_passes_snapshot_continuity_through_retrieval_and_history(monkeypatch, mode):
+def test_scheduled_request_passes_snapshot_continuity_through_retrieval_and_history(monkeypatch, mode, retriever_double):
     original_continuity = ContinuityContext(
         selected_turn_keys={"original-turn"},
         entities={"fan.office": 0.9},
@@ -51,10 +51,8 @@ def test_scheduled_request_passes_snapshot_continuity_through_retrieval_and_hist
     monkeypatch.setattr(ragent_module.llm, "async_get_api", AsyncMock(return_value=object()))
     monkeypatch.setattr(ragent_module, "HistoryManager", lambda **kwargs: history_manager)
     required_tool = LlmTool("ha_ragent__semantic_search", "Search")
-    retriever = SimpleNamespace(
-        async_retrieve_devices=AsyncMock(return_value=[]),
-        async_retrieve_tools=AsyncMock(return_value=[required_tool]),
-    )
+    retriever = retriever_double
+    retriever.async_retrieve_tools.return_value = [required_tool]
     monkeypatch.setattr(ragent_module, "ConversationRetriever", lambda *args: retriever)
 
     result = object()

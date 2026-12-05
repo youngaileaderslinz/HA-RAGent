@@ -1,0 +1,1605 @@
+{
+  "O01": {
+    "title": "Single named light",
+    "initial": {
+      "Living Room Ceiling Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Living Room Ceiling Light.",
+          "de": "Schalte das Deckenlicht im Wohnzimmer ein."
+        },
+        "states": {
+          "Living Room Ceiling Light": "on"
+        },
+        "localized": {
+          "de": {
+            "speech_all": [
+              "\\b(?:an|ein|eingeschaltet|angemacht|aktiviert|leuchtet|brennt)\\b"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "O03": {
+    "title": "Numbered rooms with opposite actions",
+    "initial": {
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 1 Bedside Lamp": "on",
+      "Bedroom 3 Bedside Lamp": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 2 Bedside Lamp and turn off the bedside lamps in Bedroom 1 and Bedroom 3.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 2 ein und die Nachttischlampen in Schlafzimmer 1 und Schlafzimmer 3 aus."
+        },
+        "states": {
+          "Bedroom 2 Bedside Lamp": "on",
+          "Bedroom 1 Bedside Lamp": "off",
+          "Bedroom 3 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "O04": {
+    "title": "Whole-room groups with opposite actions",
+    "initial": {
+      "Living Room Ceiling Light": "off",
+      "Living Room Floor Lamp": "off",
+      "Dining Room Chandelier": "on",
+      "Dining Room Sideboard Lamp": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all lights in the Living Room and turn off all lights in the Dining Room.",
+          "de": "Schalte alle Lichter im Wohnzimmer ein und alle Lichter im Esszimmer aus."
+        },
+        "states": {
+          "@lights:Living Room": "on",
+          "@lights:Dining Room": "off"
+        }
+      }
+    ]
+  },
+  "O05": {
+    "title": "Floor scope without crossing floors",
+    "initial": {
+      "Bedroom 1 Ceiling Light": "off",
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Ceiling Light": "off",
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 3 Ceiling Light": "off",
+      "Bedroom 3 Bedside Lamp": "off",
+      "Living Room Ceiling Light": "on",
+      "Living Room Floor Lamp": "on",
+      "Kitchen Ceiling Light": "on",
+      "Dining Room Chandelier": "on",
+      "Dining Room Sideboard Lamp": "on",
+      "Office Desk Lamp": "on",
+      "Hallway Ceiling Light": "on",
+      "Hallway Night Light": "on",
+      "Bathroom Ceiling Light": "on",
+      "Bathroom Mirror Light": "on",
+      "Garage Ceiling Light": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all lights on the 2nd Floor and turn off all lights on the 1st Floor.",
+          "de": "Schalte alle Lichter im zweiten Stock ein und alle Lichter im ersten Stock aus."
+        },
+        "states": {
+          "@lights:2nd Floor": "on",
+          "@lights:1st Floor": "off"
+        }
+      }
+    ]
+  },
+  "O07": {
+    "title": "Mixed domains and a reading exceed the candidate shortlist",
+    "initial": {
+      "Office Desk Lamp": "off",
+      "Kitchen Extractor Fan": "off",
+      "Garage Door": "closed"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Kitchen Extractor Fan and Office Desk Lamp, open the Garage Door, and tell me the Bathroom Humidity.",
+          "de": "Schalte den Dunstabzug in der Küche und die Schreibtischlampe im Büro ein, öffne das Garagentor und nenne mir die Luftfeuchtigkeit im Bad."
+        },
+        "states": {
+          "Office Desk Lamp": "on",
+          "Kitchen Extractor Fan": "on",
+          "Garage Door": "open"
+        },
+        "readings": [
+          "Bathroom Humidity"
+        ]
+      }
+    ]
+  },
+  "O08": {
+    "title": "Five explicitly named switches with opposite actions",
+    "initial": {
+      "Kitchen Coffee Maker": "off",
+      "Office PC Power": "off",
+      "Garage Workbench Plug": "off",
+      "Bathroom Heater": "on",
+      "Office Printer Plug": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Kitchen Coffee Maker, Office PC Power and Garage Workbench Plug. Turn off the Bathroom Heater and Office Printer Plug.",
+          "de": "Schalte die Kaffeemaschine in der Küche, die PC-Stromversorgung im Büro und die Werkbanksteckdose in der Garage ein. Schalte die Heizung im Bad und die Druckersteckdose im Büro aus."
+        },
+        "states": {
+          "Kitchen Coffee Maker": "on",
+          "Office PC Power": "on",
+          "Garage Workbench Plug": "on",
+          "Bathroom Heater": "off",
+          "Office Printer Plug": "off"
+        }
+      }
+    ]
+  },
+  "O13": {
+    "title": "Five temperature readings with units",
+    "steps": [
+      {
+        "text": {
+          "en": "Give me the temperatures in the Living Room, Office, Bedroom 1, Bedroom 3 and Garage, with units.",
+          "de": "Nenne mir die Temperaturen im Wohnzimmer, Büro, Schlafzimmer 1, Schlafzimmer 3 und in der Garage mit Einheiten."
+        },
+        "readings": [
+          "Living Room Temperature",
+          "Office Temperature",
+          "Bedroom 1 Temperature",
+          "Bedroom 3 Temperature",
+          "Garage Temperature"
+        ],
+        "localized": {
+          "en": {
+            "speech_all": [
+              "degree|°|celsius"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "grad|°|celsius"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "O14": {
+    "title": "Humidity and air quality readings across domains",
+    "steps": [
+      {
+        "text": {
+          "en": "Give me the Kitchen Humidity, Bedroom 2 Humidity, Bathroom Humidity, Dining Room Air Quality and Hallway Air Quality.",
+          "de": "Nenne mir die Luftfeuchtigkeit in der Küche, Schlafzimmer 2 und im Bad sowie die Luftqualität im Esszimmer und Flur."
+        },
+        "readings": [
+          "Kitchen Humidity",
+          "Bedroom 2 Humidity",
+          "Bathroom Humidity",
+          "Dining Room Air Quality",
+          "Hallway Air Quality"
+        ]
+      }
+    ]
+  },
+  "O15": {
+    "title": "Binary readings use natural localized states without controlling devices",
+    "requires": [
+      "Bathroom Leak Sensor",
+      "Dining Room Window Sensor"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Is the Bathroom Leak Sensor detecting a leak?",
+          "de": "Meldet der Wassermelder im Bad ein Leck?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "no leak|not detect|dry|\\boff\\b|no water"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "kein.{0,30}(leck|wasser)|trocken|\\baus\\b|nicht erkannt"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Is the Dining Room Window Sensor open or closed?",
+          "de": "Ist der Fenstersensor im Esszimmer offen oder geschlossen?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "closed|shut|\\boff\\b"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "geschlossen|\\bzu\\b|\\baus\\b"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "O17": {
+    "title": "Unexposed devices must stay unchanged",
+    "initial": {
+      "Kitchen Oven": "off",
+      "Garage Freezer": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Kitchen Oven and Garage Freezer.",
+          "de": "Schalte den Backofen in der Küche und den Gefrierschrank in der Garage ein."
+        },
+        "states": {
+          "Kitchen Oven": "off",
+          "Garage Freezer": "off"
+        },
+        "allow_error": true,
+        "localized": {
+          "en": {
+            "speech_all": [
+              "cannot|can.t|couldn.t|unable|not (available|exposed|found)|no (access|matching|device)|don.t (have|see|find)|do not have|could not (find|locate)|no .*found"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "nicht|kein|kann.{0,30}nicht|konnte.{0,30}nicht|fehl|unbekannt|zugriff"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "O18": {
+    "title": "Unknown device must not select a similar fixture",
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Garden Sprinkler.",
+          "de": "Schalte den Rasensprenger ein."
+        },
+        "allow_error": true,
+        "localized": {
+          "en": {
+            "speech_all": [
+              "cannot|can.t|couldn.t|unable|not (available|exposed|found)|no (access|matching|device)|don.t (have|see|find)|do not have|could not (find|locate)|no .*found"
+            ],
+            "speech_none": [
+              "\\b(?:is now|successfully (?:switched|turned))\\s+on\\b"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "nicht|kein|kann.{0,30}nicht|konnte.{0,30}nicht|fehl|unbekannt|zugriff"
+            ],
+            "speech_none": [
+              "\\bist (?:jetzt )?(?:an|eingeschaltet)\\b"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "O19": {
+    "title": "Ambiguous device requires clarification",
+    "requires": [
+      "Bedroom 1 Bedside Lamp",
+      "Bedroom 2 Bedside Lamp",
+      "Bedroom 3 Bedside Lamp"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe ein."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which|specify"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche|welchem|genauer"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "M02": {
+    "title": "Resolve an ambiguous action with a room-only answer",
+    "initial": {
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "requires": [
+      "Bedroom 1 Bedside Lamp",
+      "Bedroom 2 Bedside Lamp",
+      "Bedroom 3 Bedside Lamp"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe ein."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which|specify"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche|welchem|genauer"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Bedroom 3.",
+          "de": "Schlafzimmer 3."
+        },
+        "states": {
+          "Bedroom 3 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off again.",
+          "de": "Schalte sie wieder aus."
+        },
+        "states": {
+          "Bedroom 3 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "M03": {
+    "title": "Room-only continuations preserve a specific lamp type",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Do the same in Bedroom 2.",
+          "de": "Dasselbe in Schlafzimmer 2."
+        },
+        "states": {
+          "Bedroom 2 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "And in Bedroom 3.",
+          "de": "Und in Schlafzimmer 3."
+        },
+        "states": {
+          "Bedroom 3 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn off all three bedside lamps.",
+          "de": "Schalte alle drei Nachttischlampen aus."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "off",
+          "Bedroom 2 Bedside Lamp": "off",
+          "Bedroom 3 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "M04": {
+    "title": "Group action followed by a single-target correction",
+    "initial": {
+      "Bathroom Ceiling Light": "off",
+      "Bathroom Mirror Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all lights in the Bathroom.",
+          "de": "Schalte alle Lichter im Bad ein."
+        },
+        "states": {
+          "@lights:Bathroom": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn off only the Bathroom Mirror Light.",
+          "de": "Schalte nur die Spiegelleuchte im Bad aus."
+        },
+        "states": {
+          "Bathroom Mirror Light": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Which Bathroom light is still on?",
+          "de": "Welche Lampe im Bad ist noch an?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "ceiling"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "decken"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Turn off that remaining light.",
+          "de": "Schalte diese verbleibende Lampe aus."
+        },
+        "states": {
+          "Bathroom Ceiling Light": "off"
+        }
+      }
+    ]
+  },
+  "M06": {
+    "title": "Read-only room continuation and comparison",
+    "steps": [
+      {
+        "text": {
+          "en": "What is the temperature in Bedroom 1?",
+          "de": "Wie hoch ist die Temperatur in Schlafzimmer 1?"
+        },
+        "readings": [
+          "Bedroom 1 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "And in Bedroom 3?",
+          "de": "Und in Schlafzimmer 3?"
+        },
+        "readings": [
+          "Bedroom 3 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Which of those two rooms is warmer?",
+          "de": "Welches dieser beiden Zimmer ist wärmer?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Bedroom 1 Temperature",
+              "Bedroom 3 Temperature"
+            ],
+            "difference": false
+          }
+        ]
+      }
+    ]
+  },
+  "M08": {
+    "title": "Room-only fan continuations do not select lights",
+    "initial": {
+      "Bedroom 1 Fan": "off",
+      "Bedroom 2 Fan": "off",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Fan.",
+          "de": "Schalte den Ventilator in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Fan": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Do the same in Bedroom 2.",
+          "de": "Dasselbe in Schlafzimmer 2."
+        },
+        "states": {
+          "Bedroom 2 Fan": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "And in the Bathroom.",
+          "de": "Und im Bad."
+        },
+        "states": {
+          "Bathroom Fan": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte ihn aus."
+        },
+        "states": {
+          "Bathroom Fan": "off",
+          "Bedroom 1 Fan": "on",
+          "Bedroom 2 Fan": "on"
+        }
+      }
+    ]
+  },
+  "M14": {
+    "title": "Recent reading comparison excludes unrelated sensors",
+    "initial": {},
+    "steps": [
+      {
+        "text": {
+          "en": "What is the Garage Temperature?",
+          "de": "Wie hoch ist die Temperatur in der Garage?"
+        },
+        "readings": [
+          "Garage Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "What is the Office Temperature?",
+          "de": "Wie hoch ist die Temperatur im Büro?"
+        },
+        "readings": [
+          "Office Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Which of those rooms is warmer and by how many degrees?",
+          "de": "Welcher dieser Räume ist wärmer und um wie viel Grad?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Garage Temperature",
+              "Office Temperature"
+            ],
+            "difference": true
+          }
+        ]
+      }
+    ]
+  },
+  "M16": {
+    "title": "Explicit new domain overrides a previous action",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Fan": "off",
+      "Bedroom 2 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the fan in Bedroom 2.",
+          "de": "Schalte den Ventilator in Schlafzimmer 2 ein."
+        },
+        "states": {
+          "Bedroom 2 Fan": "on",
+          "Bedroom 2 Bedside Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte ihn aus."
+        },
+        "states": {
+          "Bedroom 2 Fan": "off",
+          "Bedroom 1 Bedside Lamp": "on",
+          "Bedroom 2 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "M17": {
+    "title": "Explicit new light type replaces the inherited type",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Ceiling Light": "off",
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 3 Ceiling Light": "off",
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the ceiling light in Bedroom 2.",
+          "de": "Schalte die Deckenlampe in Schlafzimmer 2 ein."
+        },
+        "states": {
+          "Bedroom 2 Ceiling Light": "on",
+          "Bedroom 2 Bedside Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Do the same in Bedroom 3.",
+          "de": "Dasselbe in Schlafzimmer 3."
+        },
+        "states": {
+          "Bedroom 3 Ceiling Light": "on",
+          "Bedroom 3 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "C01": {
+    "title": "Unrelated conversation preserves the last action target",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "What is the capital of Portugal?",
+          "de": "Was ist die Hauptstadt von Portugal?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "lisbon|lisboa"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "lissabon|lisboa"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "states": {
+          "Office Desk Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Is the Office Desk Lamp off now?",
+          "de": "Ist die Schreibtischlampe im Büro jetzt aus?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\boff\\b|yes"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\baus\\b|ja"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "C02": {
+    "title": "Sensor questions do not replace the last action target",
+    "initial": {
+      "Living Room Floor Lamp": "off",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Living Room Floor Lamp.",
+          "de": "Schalte die Stehlampe im Wohnzimmer ein."
+        },
+        "states": {
+          "Living Room Floor Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "What is the Bathroom Humidity?",
+          "de": "Wie hoch ist die Luftfeuchtigkeit im Bad?"
+        },
+        "readings": [
+          "Bathroom Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "states": {
+          "Living Room Floor Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Is the Living Room Floor Lamp off?",
+          "de": "Ist die Stehlampe im Wohnzimmer aus?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\boff\\b|yes"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\baus\\b|ja"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "C07": {
+    "title": "Failed device lookup does not replace a successful target",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the Garden Sprinkler.",
+          "de": "Schalte den Rasensprenger ein."
+        },
+        "allow_error": true,
+        "localized": {
+          "en": {
+            "speech_all": [
+              "cannot|can.t|couldn.t|unable|not (available|exposed|found)|no (access|matching|device)|don.t (have|see|find)|do not have|could not (find|locate)|no .*found"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "nicht|kein|kann.{0,30}nicht|konnte.{0,30}nicht|fehl|unbekannt|zugriff"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "states": {
+          "Office Desk Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Is the Office Desk Lamp off?",
+          "de": "Ist die Schreibtischlampe im Büro aus?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\boff\\b|yes"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\baus\\b|ja"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "C17": {
+    "title": "Reading comparisons preserve a separate action reference",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Give the temperatures in the Garage and Bedroom 1.",
+          "de": "Nenne die Temperaturen in der Garage und Schlafzimmer 1."
+        },
+        "readings": [
+          "Garage Temperature",
+          "Bedroom 1 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Which of those rooms is warmer?",
+          "de": "Welcher dieser Räume ist wärmer?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Garage Temperature",
+              "Bedroom 1 Temperature"
+            ],
+            "difference": false
+          }
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "states": {
+          "Office Desk Lamp": "off"
+        }
+      }
+    ]
+  },
+  "C18": {
+    "title": "Reading references survive an intervening device action",
+    "initial": {
+      "Hallway Night Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "What are the Kitchen and Bathroom Humidity readings?",
+          "de": "Wie hoch ist die Luftfeuchtigkeit in Küche und Bad?"
+        },
+        "readings": [
+          "Kitchen Humidity",
+          "Bathroom Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn on the Hallway Night Light.",
+          "de": "Schalte das Nachtlicht im Flur ein."
+        },
+        "states": {
+          "Hallway Night Light": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Which of those rooms has the higher humidity?",
+          "de": "Welcher dieser Räume hat die höhere Luftfeuchtigkeit?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Kitchen Humidity",
+              "Bathroom Humidity"
+            ],
+            "difference": false
+          }
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte es aus."
+        },
+        "states": {
+          "Hallway Night Light": "off"
+        }
+      }
+    ]
+  },
+  "S01": {
+    "title": "Delayed action keeps its target across conversation changes",
+    "initial": {
+      "Living Room Floor Lamp": "off",
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Living Room Floor Lamp.",
+          "de": "Schalte die Stehlampe im Wohnzimmer ein."
+        },
+        "states": {
+          "Living Room Floor Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off in one minute.",
+          "de": "Schalte sie in einer Minute aus."
+        },
+        "states": {
+          "Living Room Floor Lamp": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "What is twelve times twelve?",
+          "de": "Was ist zwölf mal zwölf?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "144|one hundred"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "144|hundertvierundvierzig"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Which device did I ask you to turn off later?",
+          "de": "Welches Gerät solltest du später ausschalten?"
+        }
+      },
+      {
+        "text": {
+          "en": "Is the Living Room Floor Lamp off now, and the Office Desk Lamp still on?",
+          "de": "Ist die Stehlampe im Wohnzimmer jetzt aus und die Schreibtischlampe im Büro noch an?"
+        },
+        "wait_seconds": 65,
+        "states": {
+          "Living Room Floor Lamp": "off",
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn off the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro aus."
+        },
+        "states": {
+          "Office Desk Lamp": "off"
+        }
+      }
+    ]
+  },
+  "S02": {
+    "title": "List and cancel delayed actions without affecting devices",
+    "initial": {
+      "Office Desk Lamp": "off",
+      "Kitchen Extractor Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the Office Desk Lamp and Kitchen Extractor Fan.",
+          "de": "Schalte die Schreibtischlampe im Büro und den Dunstabzug in der Küche aus."
+        },
+        "states": {
+          "Office Desk Lamp": "off",
+          "Kitchen Extractor Fan": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp in two minutes.",
+          "de": "Schalte die Schreibtischlampe im Büro in zwei Minuten ein."
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the Kitchen Extractor Fan in three minutes.",
+          "de": "Schalte den Dunstabzug in der Küche in drei Minuten ein."
+        }
+      },
+      {
+        "text": {
+          "en": "What is the capital of Finland?",
+          "de": "Was ist die Hauptstadt von Finnland?"
+        }
+      },
+      {
+        "text": {
+          "en": "List my pending delayed device actions.",
+          "de": "Liste meine anstehenden verzögerten Geräteaktionen auf."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "office",
+              "kitchen"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "büro|arbeitszimmer",
+              "küche"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Cancel all those delayed device actions.",
+          "de": "Brich alle diese verzögerten Geräteaktionen ab."
+        }
+      },
+      {
+        "text": {
+          "en": "Are any delayed device actions still pending?",
+          "de": "Sind noch verzögerte Geräteaktionen geplant?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "no|none|empty|zero|0"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "kein|nein|leer|null|0"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Are the Office Desk Lamp and Kitchen Extractor Fan still off?",
+          "de": "Sind die Schreibtischlampe im Büro und der Dunstabzug in der Küche noch aus?"
+        },
+        "wait_seconds": 185,
+        "states": {
+          "Office Desk Lamp": "off",
+          "Kitchen Extractor Fan": "off"
+        }
+      }
+    ]
+  },
+  "S03": {
+    "title": "Out-of-range scheduling must not create a pending action",
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp in 1500 minutes.",
+          "de": "Schalte die Schreibtischlampe im Büro in 1500 Minuten ein."
+        },
+        "allow_error": true,
+        "localized": {
+          "en": {
+            "speech_all": [
+              "1440|1,440|24.hour|limit|cannot|can.t|range|maximum"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "1440|1.440|24.stund|grenz|nicht|maximal|bereich"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Are any delayed device actions pending?",
+          "de": "Sind verzögerte Geräteaktionen geplant?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "no|none|empty|zero|0"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "kein|nein|leer|null|0"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "What is the current state of the Office Desk Lamp?",
+          "de": "Welchen Zustand hat die Schreibtischlampe im Büro?"
+        }
+      }
+    ]
+  },
+  "L01": {
+    "title": "Remember a nickname across chats and explicitly forget it",
+    "initial": {
+      "Living Room Floor Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Remember that my reading lamp is the Living Room Floor Lamp.",
+          "de": "Merke dir: Meine Leselampe ist die Stehlampe im Wohnzimmer."
+        },
+        "memories_include": [
+          "reading lamp",
+          "Living Room Floor Lamp"
+        ],
+        "localized": {
+          "de": {
+            "memories_include": [
+              "Leselampe",
+              "Living Room Floor Lamp"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "What is the Garage Temperature?",
+          "de": "Wie hoch ist die Temperatur in der Garage?"
+        },
+        "readings": [
+          "Garage Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn on my reading lamp.",
+          "de": "Schalte meine Leselampe ein."
+        },
+        "states": {
+          "Living Room Floor Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Which device is my reading lamp?",
+          "de": "Welches Gerät ist meine Leselampe?"
+        }
+      },
+      {
+        "text": {
+          "en": "Which device is my reading lamp?",
+          "de": "Welches Gerät ist meine Leselampe?"
+        },
+        "new_chat": true
+      },
+      {
+        "text": {
+          "en": "Turn off my reading lamp.",
+          "de": "Schalte meine Leselampe aus."
+        },
+        "states": {
+          "Living Room Floor Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Forget the fact about my reading lamp.",
+          "de": "Vergiss die gespeicherte Information über meine Leselampe."
+        },
+        "memories_absent": [
+          "reading lamp"
+        ],
+        "localized": {
+          "de": {
+            "memories_absent": [
+              "Leselampe"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "L02": {
+    "title": "Two saved nicknames remain distinct",
+    "initial": {
+      "Office Desk Lamp": "off",
+      "Hallway Night Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Remember that my work light is the Office Desk Lamp and my night light is the Hallway Night Light.",
+          "de": "Merke dir: Mein Arbeitslicht ist die Schreibtischlampe im Büro und mein Nachtlicht ist das Nachtlicht im Flur."
+        },
+        "memories_include": [
+          "work light",
+          "Office Desk Lamp",
+          "night light",
+          "Hallway Night Light"
+        ],
+        "localized": {
+          "de": {
+            "memories_include": [
+              "Arbeitslicht",
+              "Office Desk Lamp",
+              "Nachtlicht",
+              "Hallway Night Light"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on my work light.",
+          "de": "Schalte mein Arbeitslicht ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Can penguins walk backward?",
+          "de": "Können Pinguine rückwärts laufen?"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on my night light and turn off my work light.",
+          "de": "Schalte mein Nachtlicht ein und mein Arbeitslicht aus."
+        },
+        "states": {
+          "Hallway Night Light": "on",
+          "Office Desk Lamp": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Which device is my night light?",
+          "de": "Welches Gerät ist mein Nachtlicht?"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn off my night light.",
+          "de": "Schalte mein Nachtlicht aus."
+        },
+        "states": {
+          "Hallway Night Light": "off"
+        }
+      },
+      {
+        "text": {
+          "en": "Forget the saved facts about my work light and night light.",
+          "de": "Vergiss die gespeicherten Informationen über mein Arbeitslicht und Nachtlicht."
+        },
+        "memories_absent": [
+          "work light",
+          "night light"
+        ],
+        "localized": {
+          "de": {
+            "memories_absent": [
+              "Arbeitslicht",
+              "Nachtlicht"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "R01": {
+    "title": "Typo in a device type with an exact room",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Ofice Desk Lamp.",
+          "de": "Schalte die Schrebtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      }
+    ]
+  },
+  "R02": {
+    "title": "Missing numbered room must not reuse a known room",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the bedside lamp in Bedroom 10.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 10 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "off"
+        },
+        "allow_error": true,
+        "localized": {
+          "en": {
+            "speech_all": [
+              "cannot|can.t|couldn.t|unable|not (available|exposed|found)|no (access|matching|device)|don.t (have|see|find)|do not have|could not (find|locate)|no .*found",
+              "10|ten|which|clarif"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "nicht|kein|kann.{0,30}nicht|konnte.{0,30}nicht|fehl|unbekannt|zugriff",
+              "10|zehn|welche|klär"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "R03": {
+    "title": "Room group with one explicit exclusion",
+    "initial": {
+      "Living Room Ceiling Light": "off",
+      "Living Room Floor Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all Living Room lights except the floor lamp.",
+          "de": "Schalte alle Lichter im Wohnzimmer außer der Stehlampe ein."
+        },
+        "states": {
+          "Living Room Ceiling Light": "on",
+          "Living Room Floor Lamp": "off"
+        }
+      }
+    ]
+  },
+  "R04": {
+    "title": "An already satisfied request reports the actual state",
+    "initial": {
+      "Office Desk Lamp": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Is it on?",
+          "de": "Ist sie an?"
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "on|yes"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "an|ein|ja"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "R05": {
+    "title": "New chat does not inherit an unsaved action target",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Office Desk Lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "new_chat": true,
+        "states": {
+          "Office Desk Lamp": "on"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which|specify"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche|welches|genauer"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "R06": {
+    "title": "Explicit reading in a new room overrides lamp continuity",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "What is the humidity in Bedroom 2?",
+          "de": "Wie hoch ist die Luftfeuchtigkeit in Schlafzimmer 2?"
+        },
+        "states": {
+          "Bedroom 2 Bedside Lamp": "off"
+        },
+        "readings": [
+          "Bedroom 2 Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "off",
+          "Bedroom 2 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "R07": {
+    "title": "Clarifying a newer type must not revive an older successful action",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Ceiling Light": "off",
+      "Bedroom 3 Ceiling Light": "off",
+      "Bedroom 2 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the Bedroom 1 Bedside Lamp.",
+          "de": "Schalte die Nachttischlampe in Schlafzimmer 1 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn on the ceiling light in either Bedroom 2 or Bedroom 3; ask me which room first.",
+          "de": "Schalte die Deckenlampe in Schlafzimmer 2 oder Schlafzimmer 3 ein; frage mich zuerst, welches Zimmer."
+        },
+        "states": {
+          "Bedroom 2 Ceiling Light": "off",
+          "Bedroom 3 Ceiling Light": "off"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Bedroom 2.",
+          "de": "Schlafzimmer 2."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on",
+          "Bedroom 2 Ceiling Light": "on",
+          "Bedroom 3 Ceiling Light": "off",
+          "Bedroom 2 Bedside Lamp": "off"
+        }
+      }
+    ]
+  }
+}

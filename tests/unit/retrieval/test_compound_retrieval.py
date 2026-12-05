@@ -70,3 +70,18 @@ def test_query_limit_is_enforced_before_any_retrieval():
             for index, _query in enumerate(valid_queries)
         ],
     })
+
+
+def test_misplaced_queries_preserve_filters_and_original_input():
+    arguments = {"filters": {"area": "Bathroom", "domain": "sensor", "search_queries": ["humidity"]}}
+    repaired = RAGentSemanticSearchTool._repair_arguments(arguments)
+    assert repaired == {"search_queries": ["humidity"], "filters": {"area": "Bathroom", "domain": "sensor"}}
+    assert arguments["filters"]["search_queries"] == ["humidity"]
+
+
+def test_conflicting_nested_queries_are_rejected():
+    with pytest.raises(ValueError, match="Conflicting search_queries"):
+        RAGentSemanticSearchTool._repair_arguments({
+            "search_queries": ["temperature"],
+            "filters": {"area": "Bathroom", "search_queries": ["humidity"]},
+        })
