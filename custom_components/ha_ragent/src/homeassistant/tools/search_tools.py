@@ -44,7 +44,8 @@ class RAGentSemanticSearchTool(RAGentTool):
             probatio.Optional("operation", description="Default: search."): probatio.In(["search", "detail"]),
             probatio.Optional("result_id", description="Current result ID for detail."): str,
             probatio.Optional("filters", description=(
-                "AND constraints; include only fields requested by the user."
+                "AND constraints; include only fields requested by the user. "
+                "Put device names in search_queries, not in filters. There is no name filter."
             )): {
                 probatio.Optional("area"): str,
                 probatio.Optional("floor"): str,
@@ -60,7 +61,10 @@ class RAGentSemanticSearchTool(RAGentTool):
                     probatio.Required("value"): probatio.Any(str, int, float),
                 }),
             },
-            probatio.Optional("search_queries", description="Self-contained target-group queries; capabilities align by position."
+            probatio.Optional("search_queries", description=(
+                "Only missing device names or tool capabilities, at most four per call. "
+                "Split longer lists across calls; reuse values already provided. Capabilities align by position."
+            )
             ): probatio.All([str], probatio.Length(min=1, max=RAGENT_MAX_SEARCH_QUERIES)),
             probatio.Optional("capabilities", description=(
                 "One hint/query in order; {} for no hint. Without search_queries, one context hint. "
@@ -95,6 +99,7 @@ class RAGentSemanticSearchTool(RAGentTool):
         self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext,
     ) -> llm.ToolResult | dict[str, object]:
         """Repair search input and distinguish invalid arguments from no matches."""
+        arguments = tool_input.tool_args
         try:
             arguments = self._repair_arguments(tool_input.tool_args)
             repaired_input = llm.ToolInput(
@@ -103,13 +108,33 @@ class RAGentSemanticSearchTool(RAGentTool):
             )
             return await super().async_call(hass, repaired_input, llm_context)
         except (probatio.Invalid, ValueError) as error:
+            batch_hint = ""
+            queries = arguments.get("search_queries") if isinstance(arguments, dict) else None
+            if isinstance(queries, list) and RAGENT_MAX_SEARCH_QUERIES < len(queries) <= 2 * RAGENT_MAX_SEARCH_QUERIES:
+                # Show executable corrections, without executing extra searches
+                # or silently dropping requested targets or their constraints.
+                calls = []
+                try:
+                    for start in range(0, len(queries), RAGENT_MAX_SEARCH_QUERIES):
+                        call = {**arguments, "search_queries": queries[start:start + RAGENT_MAX_SEARCH_QUERIES]}
+                        if "capabilities" in arguments:
+                            call["capabilities"] = arguments["capabilities"][start:start + RAGENT_MAX_SEARCH_QUERIES]
+                        self.parameters(call)
+                        calls.append(call)
+                except (probatio.Invalid, TypeError, ValueError):
+                    calls = []
+                if calls:
+                    examples = json.dumps(calls, ensure_ascii=False, separators=(",", ":"))
+                    if len(examples) <= RAGENT_MAX_SEARCH_QUERY_CHARS:
+                        batch_hint = " Send these as separate calls: " + examples
             data = {
                 "status": "validation_error",
                 "error": (
                     f"Invalid search arguments: {error}. "
                     "scope is devices (default) or tools. Put area/floor strings and domain strings/lists "
                     "inside filters. Use operation, not action; omit operation for search. "
-                    "Correct the arguments and retry. This is not a no_matches result."
+                    "search_queries belongs at the top level, with at most four entries per call. "
+                    "Correct the arguments and retry. This is not a no_matches result." + batch_hint
                 ),
             }
             return self._tool_result(data)
@@ -127,11 +152,12 @@ class RAGentSemanticSearchTool(RAGentTool):
         if not isinstance(filters, dict):
             return repaired
         filters = dict(filters)
-        if "scope" in filters:
-            scope = filters.pop("scope")
-            if "scope" in repaired and repaired["scope"] != scope:
-                raise ValueError("Conflicting scope values")
-            repaired["scope"] = scope
+        for field in ("scope", "search_queries", "search_query", "capabilities"):
+            if field in filters:
+                value = filters.pop(field)
+                if field in repaired and repaired[field] != value:
+                    raise ValueError(f"Conflicting {field} values")
+                repaired[field] = value
         for field in SearchFilters.FIELDS:
             if field in repaired:
                 value = repaired.pop(field)

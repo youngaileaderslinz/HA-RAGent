@@ -15,8 +15,34 @@ from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
+from custom_components.ha_ragent.src.models.retrieval.target_group import TargetGroup
+from custom_components.ha_ragent.src.models.retrieval.turn_context import TurnContext
 from custom_components.ha_ragent.src.homeassistant.helpers.message_helper import MessageHelper
 import asyncio
+
+
+def test_latest_successful_targets_survive_an_unrelated_turn_and_override_older_weights():
+    earlier = TargetGroup(entities=("fan.first",), tool="intent__HassTurnOn")
+    latest = TargetGroup(entities=("fan.second",), tool="intent__HassTurnOn")
+    context = HistoryRetriever.build_continuity_context([
+        (TurnContext("earlier", "First fan", target_groups=(earlier,), created_at=1), 0.9),
+        (TurnContext("latest", "Second fan", target_groups=(latest,), created_at=2), 0.2),
+        (TurnContext("unrelated", "Arithmetic", created_at=3), 1.0),
+    ])
+    assert context.latest_target_groups == (latest,)
+    assert context.requests == ("First fan", "Second fan", "Arithmetic")
+    assert context.successful_target_score(SimpleNamespace(id="fan.second")) > 0
+    assert context.successful_target_score(SimpleNamespace(id="fan.first")) == 0
+
+
+def test_latest_action_context_retains_all_groups_in_the_same_turn():
+    groups = (TargetGroup(entities=("light.first",)), TargetGroup(entities=("light.second",)))
+    context = HistoryRetriever.build_continuity_context([
+        (TurnContext("both", "Both lights", target_groups=groups, created_at=1), 0.5),
+    ])
+    assert context.latest_target_groups == groups
+    assert context.successful_target_score(SimpleNamespace(id="light.first")) > 0
+    assert context.successful_target_score(SimpleNamespace(id="light.second")) > 0
 
 
 def test_empty_history_produces_no_structured_or_prompt_history() -> None:

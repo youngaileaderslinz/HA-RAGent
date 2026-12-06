@@ -1,0 +1,60 @@
+{
+  "areas": {
+    "Living Room": ["Wohnzimmer"],
+    "Kitchen": ["Küche"],
+    "Dining Room": ["Esszimmer"],
+    "Office": ["Büro", "Arbeitszimmer"],
+    "Hallway": ["Flur", "Gang"],
+    "Bedroom 1": ["Schlafzimmer 1"],
+    "Bedroom 2": ["Schlafzimmer 2"],
+    "Bedroom 3": ["Schlafzimmer 3"],
+    "Bathroom": ["Bad", "Badezimmer"],
+    "Garage": ["Garage"]
+  },
+  "floors": {
+    "1st Floor": ["Erster Stock", "Erstes Stockwerk"],
+    "2nd Floor": ["Zweiter Stock", "Zweites Stockwerk"]
+  },
+  "area_phrases": {
+    "Living Room": "im Wohnzimmer",
+    "Kitchen": "in der Küche",
+    "Dining Room": "im Esszimmer",
+    "Office": "im Büro",
+    "Hallway": "im Flur",
+    "Bedroom 1": "in Schlafzimmer 1",
+    "Bedroom 2": "in Schlafzimmer 2",
+    "Bedroom 3": "in Schlafzimmer 3",
+    "Bathroom": "im Bad",
+    "Garage": "in der Garage"
+  },
+  "types": {
+    "Ceiling Light": ["Deckenlicht", "Deckenlampe"],
+    "Floor Lamp": ["Stehlampe"],
+    "Motion Sensor": ["Bewegungsmelder"],
+    "Temperature": ["Temperatur"],
+    "Smart Plug": ["Steckdose"],
+    "Coffee Maker": ["Kaffeemaschine"],
+    "Fridge Door": ["Kühlschranktür"],
+    "Humidity": ["Luftfeuchtigkeit"],
+    "Extractor Fan": ["Dunstabzug", "Dunstabzugshaube"],
+    "Oven": ["Backofen"],
+    "Chandelier": ["Kronleuchter"],
+    "Sideboard Lamp": ["Sideboardlampe"],
+    "Window Sensor": ["Fenstersensor"],
+    "Air Quality": ["Luftqualität"],
+    "Desk Lamp": ["Schreibtischlampe"],
+    "PC Power": ["PC-Stromversorgung"],
+    "Occupancy Sensor": ["Anwesenheitssensor"],
+    "Printer Plug": ["Druckersteckdose"],
+    "Smoke Detector": ["Rauchmelder"],
+    "Night Light": ["Nachtlicht"],
+    "Bedside Lamp": ["Nachttischlampe"],
+    "Fan": ["Ventilator"],
+    "Heater": ["Heizung"],
+    "Mirror Light": ["Spiegelleuchte"],
+    "Leak Sensor": ["Wassermelder"],
+    "Door": ["Tor", "Garagentor"],
+    "Workbench Plug": ["Werkbanksteckdose"],
+    "Freezer": ["Gefrierschrank"]
+  }
+}

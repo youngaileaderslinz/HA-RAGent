@@ -13,10 +13,12 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_SCHEDULED_ACTIONS,
 )
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 
 class RAGentCancelAllPlannedActionsTool(RAGentTool):
     name = RAGENT_CANCEL_SCHEDULED_ACTIONS_TOOL_NAME
+    metadata = ToolMetadata(canonical_action="cancel_scheduled_actions")
     parameters = probatio.Schema({})
 
     def __init__(self, hass: HomeAssistant, subentry_id: str, language: str | None = None) -> None:

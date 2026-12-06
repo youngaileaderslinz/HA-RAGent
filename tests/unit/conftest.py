@@ -1,34 +1,21 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+import importlib.util
 
 import pytest
-from homeassistant.components import conversation
-from homeassistant.helpers import area_registry, floor_registry
-from homeassistant.helpers import llm
 
-from custom_components.ha_ragent.src.const import (
-    CONF_MAX_DEVICES_TO_EXTRACT,
-    CONF_MAX_TOOLS_TO_EXTRACT,
-    CONF_MIN_DEVICES_TO_EXTRACT,
-    CONF_RETRIEVAL_METHOD,
-    DOMAIN,
-    RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
-    RETRIEVAL_METHOD_VECTOR,
-)
-from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
-from custom_components.ha_ragent.src.homeassistant.tools import search_tools
-from custom_components.ha_ragent.src.models.embedding.device import Device
-from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
-from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
-from custom_components.ha_ragent.src.models.embedding.tool_embedding import LlmToolEmbedding
-from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
-from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
-from custom_components.ha_ragent.src.translation import RAGentTranslations
+# Home Assistant must initialize its HTTP-library aliases before test modules
+# import SDKs such as OpenAI. The API runner's offline tests also work without HA.
+if importlib.util.find_spec("homeassistant") is not None:
+    import homeassistant  # noqa: F401
 
 
 @pytest.fixture
 def tool_result_content():
     """Build raw tool-result content for the installed Home Assistant version."""
+    from homeassistant.components import conversation
+    from homeassistant.helpers import llm
+
     def create(*, agent_id, tool_call_id, tool_name, tool_result):
         fields = {
             "agent_id": agent_id,
@@ -47,6 +34,10 @@ def tool_result_content():
 @pytest.fixture(autouse=True)
 def expose_devices_for_hass_doubles(monkeypatch):
     """Model the Assist exposure setting for unit tests with fake registries."""
+    if importlib.util.find_spec("homeassistant") is None:
+        return
+    from custom_components.ha_ragent.src.homeassistant.tools import search_tools
+
     should_expose = search_tools.async_should_expose
 
     def is_exposed(hass, assistant, entity_id):
@@ -60,6 +51,21 @@ def expose_devices_for_hass_doubles(monkeypatch):
 @pytest.fixture
 def compact_search(monkeypatch):
     """Provide four office lights and one action through an in-memory backend."""
+    from homeassistant.helpers import area_registry, floor_registry
+    from custom_components.ha_ragent.src.const import (
+        CONF_MAX_DEVICES_TO_EXTRACT, CONF_MAX_TOOLS_TO_EXTRACT,
+        CONF_MIN_DEVICES_TO_EXTRACT, CONF_RETRIEVAL_METHOD, DOMAIN,
+        RAGENT_PREFIXED_TOOL_NAMES_BY_NAME, RETRIEVAL_METHOD_VECTOR,
+    )
+    from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
+    from custom_components.ha_ragent.src.models.embedding.device import Device
+    from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
+    from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
+    from custom_components.ha_ragent.src.models.embedding.tool_embedding import LlmToolEmbedding
+    from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
+    from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
+    from custom_components.ha_ragent.src.translation import RAGentTranslations
+
     devices = [
         Device(f"light.office_{index}", f"Office light {index}", "Office", "Ground", domain=["light"])
         for index in range(4)

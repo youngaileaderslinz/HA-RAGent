@@ -16,6 +16,11 @@ from custom_components.ha_ragent.src.backends.embedder import ollama_backend as 
 from custom_components.ha_ragent.src.backends.llm.openai_backend import OpenAiLlmBackend
 from custom_components.ha_ragent.src.backends.embedder.openai_backend import OpenAiEmbedder
 from custom_components.ha_ragent.src.homeassistant.extractors.tool_extractor import ToolExtractor
+from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
+from custom_components.ha_ragent.src.homeassistant import ragent as ragent_module
+from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
+from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
+from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
 CONFIG = {
@@ -161,8 +166,122 @@ def test_native_tool_schemas_reach_both_backends_unchanged(monkeypatch, provider
 
     assert len(requests) == 1
     assert requests[0]["tools"] == expected
+    if provider == "openai":
+        assert requests[0]["parallel_tool_calls"] is True
+    else:
+        assert "parallel_tool_calls" not in requests[0]
     assert tools[0].parameters["properties"]["minutes"] == {"type": "integer"}
     assert alternatives == expected_schemas[1]
+
+
+@pytest.mark.parametrize("provider", ["openai", "ollama_batch", "ollama_stream"])
+@pytest.mark.parametrize("middle_fails", [False, True])
+def test_parallel_tool_calls_execute_once_and_return_all_results(monkeypatch, provider, middle_fails):
+    """Exercise provider streams through execution and the next model request."""
+    name = "HassShoppingListAddItem"
+    items = ["1.5 kg flour", "6 eggs", "500 ml milk"]
+    calls = [{"function": {"name": name, "arguments": {"item": item}}} for item in items]
+    requests = []
+
+    async def execute(call):
+        item = call.tool_args["item"]
+        if middle_fails and item == items[1]:
+            raise ValueError("Shopping list rejected eggs")
+        return {"success": True, "item": item}
+
+    api = SimpleNamespace(async_call_tool=AsyncMock(side_effect=execute))
+
+    async def run(backend):
+        agent = SimpleNamespace(
+            hass=SimpleNamespace(), subentry=SimpleNamespace(data=CONFIG),
+            runtime_options={const.CONF_MAX_TOOL_CALL_ITERATIONS: 2},
+            entry=SimpleNamespace(llm_backend=backend, translations=RAGentTranslations.default("en")),
+        )
+        user_input = SimpleNamespace(
+            text="Add flour, eggs and milk to my shopping list", agent_id="agent",
+            language="en", conversation_id="shopping-list",
+        )
+        history = HistoryManager({})
+        history.append_message(ragent_module.conversation.UserContent(content=user_input.text))
+        tool = LlmTool(name, "Add an item", parameters={
+            "type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"],
+        })
+        return await ragent_module.RAGent._async_prompt_model(
+            agent, api, user_input, [tool], SimpleNamespace(content=[]), history,
+            [], user_input.text, ContinuityContext(),
+        )
+
+    if provider.startswith("ollama"):
+        messages = [calls] if provider == "ollama_batch" else [[call] for call in calls]
+        session = Session(
+            Response(lines=[*({"message": {"tool_calls": batch}} for batch in messages), {"done": True}]),
+            Response(lines=[{"message": {"content": "Shopping list updated."}, "done": True}]),
+        )
+        result = asyncio.run(run(ollama_backend(monkeypatch, session)))
+        requests = [request[2]["json"] for request in session.requests]
+    else:
+        # Calls arrive interleaved, with fragmented names and JSON arguments.
+        # Index, rather than first arrival, defines the model's call order.
+        deltas = []
+        for index in (2, 0, 1):
+            arguments = json.dumps(calls[index]["function"]["arguments"])
+            deltas.append({"tool_calls": [{
+                "index": index, "id": f"provider_{index}", "type": "function",
+                "function": {"name": name[:8], "arguments": arguments[:10]},
+            }]})
+        for index in (1, 2, 0):
+            arguments = json.dumps(calls[index]["function"]["arguments"])
+            deltas.append({"tool_calls": [{
+                "index": index, "function": {"name": name[8:], "arguments": arguments[10:]},
+            }]})
+
+        def handler(request):
+            requests.append(json.loads(request.content))
+            response_deltas = deltas if len(requests) == 1 else [{"content": "Shopping list updated."}]
+            chunks = [{
+                "id": "test", "object": "chat.completion.chunk", "created": 0, "model": "test",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+            } for delta in response_deltas]
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"},
+                text="".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n",
+            )
+
+        async def openai_run():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport:
+                async with AsyncOpenAI(api_key="test", http_client=transport, max_retries=0) as client:
+                    backend = OpenAiLlmBackend(SimpleNamespace(), {})
+                    backend._client = client
+                    return await run(backend)
+
+        result = asyncio.run(openai_run())
+        assert all(request["parallel_tool_calls"] is True for request in requests)
+
+    assert result.response.error_code is None
+    assert result.response.speech["plain"]["speech"] == "Shopping list updated."
+    assert len(requests) == 2, "All three additions must fit in one tool-call round"
+    executed = [call.args[0] for call in api.async_call_tool.await_args_list]
+    assert [call.tool_name for call in executed] == [name] * 3
+    assert [call.tool_args for call in executed] == [{"item": item} for item in items]
+    follow_up = requests[1]["messages"]
+    history_calls = next(message["tool_calls"] for message in follow_up if message.get("tool_calls"))
+    history_args = [call["function"]["arguments"] for call in history_calls]
+    assert [json.loads(args) if isinstance(args, str) else args for args in history_args] == [
+        {"item": item} for item in items
+    ]
+    results = [message for message in follow_up if message["role"] == "tool"]
+    assert len(results) == 3
+    if provider == "openai":
+        assert len({call["id"] for call in history_calls}) == 3
+        assert [message["tool_call_id"] for message in results] == [call["id"] for call in history_calls]
+    else:
+        assert [message["tool_name"] for message in results] == [name] * 3
+    payloads = [json.loads(message["content"]) for message in results]
+    assert [payload["success"] for payload in payloads] == [True, not middle_fails, True]
+    assert payloads[0]["item"] == items[0]
+    assert payloads[2]["item"] == items[2]
+    if middle_fails:
+        assert "Shopping list rejected eggs" in payloads[1]["error"]
 
 
 @pytest.mark.parametrize("error", [aiohttp.ClientConnectionError(), TimeoutError(),
@@ -314,6 +433,7 @@ def test_openai_sdk_recovers_connection_failure_with_original_payload(backoff, e
     assert requests[0] == requests[1]
     if not embedding:
         assert requests[1]["chat_template_kwargs"]["enable_thinking"] is False
+        assert "parallel_tool_calls" not in requests[1]
 
 
 def test_openai_sdk_connection_retries_are_not_multiplied(backoff):

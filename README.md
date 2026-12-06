@@ -175,7 +175,7 @@ Memory recall always uses vector search. Storage limits take effect on the next 
 
 Older entries migrated from a single prompt keep the **Combined** layout.
 
-The default rules favor exact entity IDs for individual devices and area targeting for whole-area requests. They allow multiple tool calls and ask for essential clarification. Replies stay brief and naturally varied.
+The default rules favor exact entity IDs for individual devices and area targeting for whole-area requests. The persona sets a calm, capable and friendly tone with understated wit. Instructions ask for naturally varied, brief confirmations, familiar device/room names and explanations when needed. Internal IDs and tool names stay in tool calls.
 
 Both prompts use Home Assistant Jinja templates. Keep stable instructions in the Rule Prompt and changing context in the State Prompt. Tool definitions are sent separately.
 
@@ -203,7 +203,7 @@ Only mapped fields are included. Empty fields and nested null values are omitted
 
 ### Response time
 
-Replies stream to Home Assistant as text arrives. Clients with streaming support can display or speak them before generation finishes.
+Responses are buffered until their text exceeds `RAGENT_STREAMING_WORD_LIMIT` (20 words by default, in `src/const.py`), then stream to clients that support it. Shorter responses wait until generation finishes and are spoken only if they contain no tool calls. Tool-call markup is filtered from speech. This uses the existing model requests without an extra final-answer request.
 
 For smaller local models, keep prompts short and limit retrieved context. **Split** layout keeps stable rules before history to help prompt-cache reuse. Changing the tool set can still require prompt reprocessing. Total response time also includes tool calls and the final model reply.
 

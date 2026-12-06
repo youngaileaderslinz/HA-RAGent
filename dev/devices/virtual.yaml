@@ -1,14 +1,11 @@
 version: 1
 devices:
-  # Living Room (6 entities)
+  # Living Room (5 entities)
   Living Room Ceiling Light:
     - platform: light
       initial_value: 'off'
   Living Room Floor Lamp:
     - platform: light
-      initial_value: 'off'
-  Living Room TV:
-    - platform: media_player
       initial_value: 'off'
   Living Room Motion Sensor:
     - platform: binary_sensor
@@ -42,7 +39,7 @@ devices:
     - platform: switch
       initial_value: 'off'
 
-  # Dining Room (6 entities)
+  # Dining Room (5 entities)
   Dining Room Chandelier:
     - platform: light
       initial_value: 'off'
@@ -59,19 +56,13 @@ devices:
   Dining Room Smart Plug:
     - platform: switch
       initial_value: 'off'
-  Dining Room Speaker:
-    - platform: media_player
-      initial_value: 'off'
 
-  # Office (6 entities)
+  # Office (5 entities)
   Office Desk Lamp:
     - platform: light
       initial_value: 'off'
   Office PC Power:
     - platform: switch
-      initial_value: 'off'
-  Office Monitor:
-    - platform: media_player
       initial_value: 'off'
   Office Occupancy Sensor:
     - platform: binary_sensor
@@ -105,15 +96,12 @@ devices:
     - platform: switch
       initial_value: 'off'
 
-  # Bedroom 1 (6 entities)
+  # Bedroom 1 (5 entities)
   Bedroom 1 Ceiling Light:
     - platform: light
       initial_value: 'off'
   Bedroom 1 Bedside Lamp:
     - platform: light
-      initial_value: 'off'
-  Bedroom 1 Thermostat:
-    - platform: climate
       initial_value: 'off'
   Bedroom 1 Window Sensor:
     - platform: binary_sensor
@@ -147,7 +135,7 @@ devices:
     - platform: switch
       initial_value: 'off'
 
-  # Bedroom 3 (6 entities)
+  # Bedroom 3 (5 entities)
   Bedroom 3 Ceiling Light:
     - platform: light
       initial_value: 'off'
@@ -159,9 +147,6 @@ devices:
       initial_value: 'off'
   Bedroom 3 Occupancy Sensor:
     - platform: binary_sensor
-      initial_value: 'off'
-  Bedroom 3 Speaker:
-    - platform: media_player
       initial_value: 'off'
   Bedroom 3 Temperature:
     - platform: sensor

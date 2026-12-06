@@ -8,9 +8,7 @@ from custom_components.ha_ragent.src.backends.database.faiss_backend import (
 )
 from custom_components.ha_ragent.src.const import (
     CONF_VECTOR_DB_NAME,
-    TRANSLATION_PROMPT_INSTRUCTIONS,
 )
-from custom_components.ha_ragent.src.translation import RAGentTranslations
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_embedding import LlmToolEmbedding
 from custom_components.ha_ragent.src.models.embedding.device import Device
@@ -99,14 +97,3 @@ def test_device_embedding_includes_device_class() -> None:
     )
 
     assert "device class is door" in device.to_embedding_text()
-
-
-def test_recovery_instruction_searches_for_missing_action_tool() -> None:
-    prompt = RAGentTranslations._load("en")["Prompts"][TRANSLATION_PROMPT_INSTRUCTIONS]
-    assert prompt
-
-
-def test_german_recovery_instruction_searches_for_missing_action_tool() -> None:
-    prompt = RAGentTranslations._load("de")["Prompts"][TRANSLATION_PROMPT_INSTRUCTIONS]
-
-    assert prompt

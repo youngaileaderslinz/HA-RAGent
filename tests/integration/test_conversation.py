@@ -115,9 +115,10 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
 
     backend.async_search.assert_awaited_once_with("stock market news", category="news", time_range="day")
     assert len(requests) == 3
+    web_rules = ImmutableSandboxedEnvironment().from_string(translations.prompt("WEB_SEARCH_PROMPT")).render(now=dt_util.now)
     for messages in requests:
         guidance = [message["content"] for message in messages if message["role"] == "system"
-                    and "ha_ragent__HassWebSearch" in message["content"]]
+                    and web_rules in message["content"]]
         assert len(guidance) == int(include_web_prompt)
         if guidance:
             assert "{date}" not in guidance[0]
@@ -148,6 +149,64 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
     assert "example.test" not in "".join(delta["content"] for delta in streamed_deltas)
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_web_search_reports_repeated_evidence_without_disabling_tools(language):
+    translations = RAGentTranslations.default(language)
+    name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
+    first = {"title": "Company", "url": "https://example.test/", "snippet": "Company background"}
+    second = {"title": "Drivers", "url": "https://example.test/drivers", "snippet": "Download drivers"}
+    updated = {**first, "snippet": "New information about the robotics model"}
+    results = [[first, second], [second, first], [first], [updated], [], [first, second]]
+    api = SimpleNamespace(async_call_tool=AsyncMock(side_effect=[
+        {"success": True, "status": "ok" if items else "no_matches", "results": items,
+         "query": f"robotics query {index}", "requested_filters": {}, "applied_filters": {}}
+        for index, items in enumerate(results)
+    ]))
+    requests = []
+
+    async def send(_config, messages, tools):
+        requests.append(messages[:])
+        # Repeated evidence is feedback, never a reason to remove tools.
+        assert [tool.name for tool in tools] == [name]
+        if len(requests) in (6, 8):
+            yield "I could not verify that version from the available sources."
+        else:
+            yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": {
+                "query": f"robotics query {len(requests)}",
+                "category": "news" if len(requests) == 1 else "general",
+            }}) + "\n```"
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 10},
+        entry=SimpleNamespace(translations=translations, llm_backend=SimpleNamespace(async_send_chat_request=send)),
+    )
+    history = HistoryManager({})
+    chat_log = SimpleNamespace(content=[])
+    for text in ("Explain this robotics model", "Check for updated information"):
+        history.append_message(ragent_module.conversation.UserContent(content=text))
+        result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+            agent, api, SimpleNamespace(text=text, agent_id="agent", language=language, conversation_id="web"),
+            [LlmTool(name, "Search the web", parameters={"type": "object"})],
+            chat_log, history, [], text, ContinuityContext(),
+        ))
+        assert result.response.error_code is None
+
+    outputs = [message["content"] for message in requests[-1] if message["role"] == "tool"]
+    assert [output["new_result_count"] for output in outputs] == [2, 0, 0, 1, 0, 2]
+    assert all("search_guidance" not in output for output in outputs)
+    assert outputs[3]["results"] == [updated]
+    assert outputs[4]["status"] == "no_matches"
+    guidance = translations.prompt("WEB_SEARCH_NO_PROGRESS_PROMPT")
+    assert [
+        any(message["role"] == "system" and message["content"] == guidance for message in messages)
+        for messages in requests
+    ] == [False, False, True, True, False, True, False, False]
+    assert not any(isinstance(message, ragent_module.conversation.SystemContent) for message in chat_log.content)
+    assert api.async_call_tool.await_count == 6
+    assert len(requests) == 8
+
+
 @pytest.mark.parametrize("scenario,requests_expected,searches_expected,final_only", [
     ("repeat", 4, 1, True),
     ("invalid", 4, 1, True),
@@ -163,8 +222,9 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
     ("final_tool_attempt", 4, 1, True),
     ("small_budget", 2, 1, False),
 ])
+@pytest.mark.parametrize("streaming", [False, True])
 def test_search_loops_stop_without_blocking_new_information(
-    compact_search, scenario, requests_expected, searches_expected, final_only,
+    compact_search, scenario, requests_expected, searches_expected, final_only, streaming,
 ):
     from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
 
@@ -196,6 +256,12 @@ def test_search_loops_stop_without_blocking_new_information(
     api._wrapped_api = SimpleNamespace(async_call_tool=AsyncMock(side_effect=action))
     requests = []
     completed_results = []
+    deltas = []
+
+    async def stream_content(agent_id, stream):
+        async for delta in stream:
+            deltas.append(delta)
+            yield delta
 
     async def send(_config, messages, tools):
         requests.append(([tool.name for tool in tools], messages[:]))
@@ -204,8 +270,12 @@ def test_search_loops_stop_without_blocking_new_information(
         if not tools:
             if scenario == "final_tool_attempt":
                 yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
-            yield "The office lights are off."
+            yield "The office"
+            if streaming:
+                assert deltas == [], "A short answer started speaking before generation finished"
+            yield " lights are off."
             return
+        assert deltas == []
         if scenario in {"changed_query", "changed_query_same_results", "changed_filter", "after_action"} and iteration == 4:
             completed_results.extend(results)
             yield "Done."
@@ -239,6 +309,8 @@ def test_search_loops_stop_without_blocking_new_information(
     history = HistoryManager({})
     history.append_message(ragent_module.conversation.UserContent(content="Check the office lights"))
     chat_log = SimpleNamespace(content=[])
+    if streaming:
+        chat_log.async_add_delta_content_stream = stream_content
     agent = SimpleNamespace(
         hass=search.hass,
         entry=SimpleNamespace(llm_backend=SimpleNamespace(async_send_chat_request=send),
@@ -260,8 +332,11 @@ def test_search_loops_stop_without_blocking_new_information(
     assert not any(isinstance(message, ragent_module.conversation.SystemContent) for message in chat_log.content)
     if scenario == "small_budget":
         assert result.response.error_code is not None
+        assert deltas == []
     else:
         assert result.response.error_code is None
+        if streaming:
+            assert "".join(delta["content"] for delta in deltas) == ("The office lights are off." if final_only else "Done.")
     assert api._wrapped_api.async_call_tool.await_count == int(scenario == "after_action")
     if scenario == "after_action":
         assert completed_results[-1]["status"] == "ok"
@@ -441,11 +516,11 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
 @pytest.mark.parametrize("selected_api", ["none", None])
 @pytest.mark.parametrize("context", [None, SimpleNamespace(user_id="user")])
 @pytest.mark.parametrize("supports_context", [False, True])
-def test_no_control_still_answers_without_loading_or_retrieving_tools(monkeypatch, selected_api, context, supports_context):
+def test_no_control_still_answers_without_loading_or_retrieving_tools(monkeypatch, selected_api, context, supports_context, retriever_double):
     chat_log = SimpleNamespace(llm_api=None)
     history = Mock(message_history=[])
     get_api = AsyncMock(side_effect=AssertionError("No Control loaded an API"))
-    retriever = SimpleNamespace(async_retrieve_tools=AsyncMock())
+    retriever = retriever_double
     monkeypatch.setattr(ragent_module.llm, "async_get_api", get_api)
     get_chat_session = Mock(return_value=nullcontext(object()))
     monkeypatch.setattr(ragent_module.chat_session, "async_get_chat_session", get_chat_session)
@@ -487,13 +562,9 @@ def test_no_control_still_answers_without_loading_or_retrieving_tools(monkeypatc
     RETRIEVAL_METHOD_AUTOMATIC, RETRIEVAL_METHOD_LEXICAL, RETRIEVAL_METHOD_VECTOR,
 ])
 @pytest.mark.parametrize("minimum,maximum", [(3, 5), (5, 2), (3, 0)])
-def test_conversation_normalizes_all_exposure_ranges(monkeypatch, mode, minimum, maximum):
+def test_conversation_normalizes_all_exposure_ranges(monkeypatch, mode, minimum, maximum, retriever_double):
     chat_log = SimpleNamespace(llm_api=None)
-    retriever = SimpleNamespace(
-        async_retrieve_devices=AsyncMock(return_value=[]),
-        async_retrieve_tools=AsyncMock(return_value=[]),
-        async_retrieve_memories=AsyncMock(return_value=[]),
-    )
+    retriever = retriever_double
     monkeypatch.setattr(ragent_module.llm, "async_get_api", AsyncMock(return_value=object()))
     monkeypatch.setattr(ragent_module.chat_session, "async_get_chat_session", lambda *_, **kwargs: nullcontext(object()))
     monkeypatch.setattr(ragent_module.conversation, "async_get_chat_log", lambda *_: nullcontext(chat_log))
@@ -625,7 +696,10 @@ def test_corrective_search_exposes_tools_only_when_explicitly_requested(availabl
 
 
 @pytest.mark.parametrize("exposed", [True, False])
-def test_streaming_preserves_tool_validation_and_stores_each_message_once(exposed):
+@pytest.mark.parametrize("tool_rounds", [0, 1, 2])
+@pytest.mark.parametrize("commentary", ["before", "after", "both"])
+@pytest.mark.parametrize("argument_words", [0, 30])
+def test_streaming_only_speaks_short_final_response_and_stores_each_message_once(exposed, tool_rounds, commentary, argument_words):
     deltas = []
     tool_name = "VendorAction"
     api = SimpleNamespace(async_call_tool=AsyncMock(return_value={"success": True}))
@@ -652,13 +726,19 @@ def test_streaming_preserves_tool_validation_and_stores_each_message_once(expose
     async def send(_config, _messages, _tools):
         nonlocal requests
         requests += 1
-        if requests == 1:
+        assert deltas == [], "Intermediate model responses reached speech"
+        if requests <= tool_rounds:
+            if commentary in {"before", "both"}:
+                yield "I will perform the action.\n"
             yield "```home"
-            assert api.async_call_tool.await_count == 0
-            yield 'assistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            assert api.async_call_tool.await_count == (requests - 1) * int(exposed)
+            arguments = {"note": "word " * argument_words} if argument_words else {}
+            yield "assistant\n" + json.dumps({"tool": "VendorAction", "arguments": arguments}) + "\n```"
+            if commentary in {"after", "both"}:
+                yield "\nThe action is complete."
         else:
             yield "Done" if exposed else "Unavailable"
-            assert deltas, "Speech was buffered until generation finished"
+            assert deltas == [], "Speech started before checking the complete response for tools"
             yield "."
 
     agent = SimpleNamespace(
@@ -667,7 +747,7 @@ def test_streaming_preserves_tool_validation_and_stores_each_message_once(expose
             llm_backend=SimpleNamespace(async_send_chat_request=send),
             translations=RAGentTranslations.default("en"),
         ),
-        subentry=SimpleNamespace(data={}), runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 2},
+        subentry=SimpleNamespace(data={}), runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: tool_rounds + 1},
     )
     user_input = SimpleNamespace(
         text="Perform the action", agent_id="agent", language="en", conversation_id="conversation",
@@ -683,12 +763,216 @@ def test_streaming_preserves_tool_validation_and_stores_each_message_once(expose
     ))
 
     assert result.response.error_code is None
-    assert requests == 2
-    assert api.async_call_tool.await_count == int(exposed)
-    assert "".join(delta["content"] for delta in deltas) == ("Done." if exposed else "Unavailable.")
-    assert len(chat_log.content) == 4
-    assert len([message for message in chat_log.content if message.role == "assistant"]) == 2
+    assert requests == tool_rounds + 1
+    assert api.async_call_tool.await_count == tool_rounds * int(exposed)
+    expected_speech = "Done." if exposed else "Unavailable."
+    assert "".join(delta["content"] for delta in deltas) == expected_speech
+    assert result.response.speech["plain"]["speech"] == expected_speech
+    assert len(chat_log.content) == 2 * tool_rounds + 2
+    assistants = [message for message in chat_log.content if message.role == "assistant"]
+    assert len(assistants) == tool_rounds + 1
+    assert all(message.tool_calls and message.content for message in assistants[:-1])
     assert chat_log.content[-1].content == ("Done." if exposed else "Unavailable.")
+
+
+@pytest.mark.parametrize("word_limit,word_count", [(20, 19), (20, 20), (20, 21), (3, 3), (3, 4), (0, 1)])
+@pytest.mark.parametrize("chunking", ["word", "character", "single"])
+def test_streaming_starts_only_after_configured_word_limit(monkeypatch, word_limit, word_count, chunking):
+    monkeypatch.setattr(ragent_module, "RAGENT_STREAMING_WORD_LIMIT", word_limit)
+    expected = " ".join(f"word{index}" for index in range(word_count))
+    if chunking == "word":
+        chunks = [word + " " for word in expected.split()]
+    elif chunking == "character":
+        chunks = list(expected)
+    else:
+        chunks = [expected]
+    deltas = []
+    requests = 0
+
+    async def stream_content(agent_id, stream):
+        async for delta in stream:
+            deltas.append(delta)
+            yield delta
+
+    async def send(_config, _messages, _tools):
+        nonlocal requests
+        requests += 1
+        generated = ""
+        for chunk in chunks:
+            generated += chunk
+            yield chunk
+            assert bool(deltas) is (len(generated.split()) > word_limit)
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 1},
+        entry=SimpleNamespace(translations=RAGentTranslations.default("en"),
+                              llm_backend=SimpleNamespace(async_send_chat_request=send)),
+    )
+    user_input = SimpleNamespace(text="Explain", agent_id="agent", language="en", conversation_id="conversation")
+    chat_log = SimpleNamespace(content=[], async_add_delta_content_stream=stream_content)
+    history = HistoryManager({})
+    history.build_prompt_history(chat_log, user_input, "rules", "state")
+    result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+        agent, None, user_input, [], chat_log, history, [], user_input.text, ContinuityContext(),
+    ))
+
+    assert result.response.error_code is None
+    assert requests == 1
+    assert result.response.speech["plain"]["speech"] == expected
+    assert "".join(delta["content"] for delta in deltas) == expected
+    assert deltas[0]["role"] == "assistant"
+    assert all("role" not in delta for delta in deltas[1:])
+    assert chat_log.content[-1].content == expected
+
+
+@pytest.mark.parametrize("outcome", ["backend_error", "max_iterations", "empty"])
+def test_streaming_does_not_speak_intermediate_text_when_no_final_answer(outcome):
+    deltas = []
+    requests = 0
+    api = SimpleNamespace(async_call_tool=AsyncMock(return_value={"success": True}))
+
+    async def stream_content(agent_id, stream):
+        async for delta in stream:
+            deltas.append(delta)
+            yield delta
+
+    async def send(_config, _messages, _tools):
+        nonlocal requests
+        requests += 1
+        assert deltas == []
+        if requests == 1:
+            yield "I will perform the action.\n"
+            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield "\nThe action is complete."
+        elif outcome == "backend_error":
+            yield "Partial answer"
+            raise ConnectionError("stream lost")
+        else:
+            yield "  \n"
+
+    translations = RAGentTranslations.default("en")
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 1 if outcome == "max_iterations" else 2},
+        entry=SimpleNamespace(
+            translations=translations,
+            llm_backend=SimpleNamespace(async_send_chat_request=send),
+        ),
+    )
+    user_input = SimpleNamespace(
+        text="Perform the action", agent_id="agent", language="en", conversation_id="conversation",
+    )
+    chat_log = SimpleNamespace(content=[], async_add_delta_content_stream=stream_content)
+    history = HistoryManager({})
+    history.build_prompt_history(chat_log, user_input, "rules", "state")
+
+    result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+        agent, api, user_input, [LlmTool("VendorAction", "Perform the action", parameters={})],
+        chat_log, history, [], user_input.text, ContinuityContext(),
+    ))
+
+    assert deltas == []
+    api.async_call_tool.assert_awaited_once()
+    assert requests == (1 if outcome == "max_iterations" else 2)
+    if outcome == "empty":
+        assert result.response.error_code is None
+        assert result.response.speech["plain"]["speech"] == translations.error("no_speech")
+    else:
+        assert result.response.error_code == ragent_module.intent.IntentResponseErrorCode.FAILED_TO_HANDLE
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("outcome", ["success", "empty", "backend_error", "cancelled"])
+def test_long_answer_streams_after_word_limit_and_closes_on_failure(language, outcome):
+    deltas = []
+    requests = []
+    final_closed = False
+    translations = RAGentTranslations.default(language)
+    api = SimpleNamespace(async_call_tool=AsyncMock(return_value={"success": True}))
+    paragraphs = [f"Detail {index} explains the result. " for index in range(50)]
+    expected = "The action is complete. " + "".join(paragraphs) + "Any questions?"
+
+    async def stream_content(agent_id, stream):
+        async for delta in stream:
+            assert "tool_calls" not in delta
+            deltas.append(delta)
+            yield delta
+
+    async def send(_config, messages, tools):
+        nonlocal final_closed
+        requests.append((messages, tools))
+        assert deltas == []
+        if len(requests) == 1:
+            yield "I will perform the action.\n"
+            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield "\nFinished the tool call."
+        else:
+            assert tools
+            assert any(message["role"] == "tool" and message["content"]["success"] for message in messages)
+            try:
+                if outcome == "empty":
+                    yield " \n"
+                    return
+                yield "The action is complete. "
+                assert deltas == []
+                for index, paragraph in enumerate(paragraphs):
+                    yield paragraph
+                    if index < 3:
+                        assert deltas == [], "Speech started before exceeding 20 words"
+                    else:
+                        assert deltas, "Long-answer speech waited for generation to finish"
+                if outcome == "backend_error":
+                    raise ConnectionError("final stream lost")
+                if outcome == "cancelled":
+                    raise asyncio.CancelledError
+                yield "Any questions?"
+            finally:
+                final_closed = True
+
+    options = {CONF_MAX_TOOL_CALL_ITERATIONS: 2, ragent_module.CONF_ALLOW_QUESTIONS: True}
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}), runtime_options=options,
+        entry=SimpleNamespace(translations=translations, llm_backend=SimpleNamespace(async_send_chat_request=send)),
+    )
+    user_input = SimpleNamespace(
+        text="Perform the action and explain the result", agent_id="agent",
+        language=language, conversation_id="conversation",
+    )
+    chat_log = SimpleNamespace(
+        content=[ragent_module.conversation.UserContent(content=user_input.text)],
+        async_add_delta_content_stream=stream_content,
+    )
+    history = HistoryManager(options)
+    history.build_prompt_history(chat_log, user_input, "rules", "state")
+    operation = ragent_module.RAGent._async_prompt_model(
+        agent, api, user_input, [LlmTool("VendorAction", "Perform the action", parameters={})],
+        chat_log, history, [], user_input.text, ContinuityContext(),
+    )
+    if outcome == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(operation)
+    else:
+        result = asyncio.run(operation)
+        if outcome == "backend_error":
+            assert result.response.error_code == ragent_module.intent.IntentResponseErrorCode.FAILED_TO_HANDLE
+        else:
+            assert result.response.error_code is None
+            speech = expected if outcome == "success" else translations.error("no_speech")
+            assert result.response.speech["plain"]["speech"] == speech
+            assert result.continue_conversation is (outcome == "success")
+    assert len(requests) == 2
+    assert final_closed
+    api.async_call_tool.assert_awaited_once()
+    spoken = "".join(delta["content"] for delta in deltas)
+    if outcome == "empty":
+        assert spoken == ""
+    else:
+        assert spoken == (expected if outcome == "success" else expected.removesuffix("Any questions?").rstrip())
+    assistants = [message for message in chat_log.content if message.role == "assistant"]
+    assert len(assistants) == (2 if outcome in {"success", "empty"} else 1)
+    if outcome == "success":
+        assert assistants[-1].content == spoken
 
 
 @pytest.mark.parametrize(("domain", "request_text", "expected"), [

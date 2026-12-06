@@ -107,7 +107,7 @@ class MessageHelper:
                 # Search owns the bounded contract. In particular, a selected
                 # detail schema must not be truncated into invalid JSON Schema.
                 keys = ("status", "search_id", "mode", "results", "result_ids", "filters", "ignored_filters", "detail", "error")
-                return {key: result[key] for key in keys if key in result}
+                return {**{key: result[key] for key in keys if key in result}, "action_performed": False}
             devices = result.get("candidate_devices", result.get("devices", []))
             available_tools = result.get("available_tools", [])
             return {

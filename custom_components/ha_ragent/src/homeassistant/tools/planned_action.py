@@ -29,14 +29,19 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.models.retrieval.scheduled_context import ScheduledContext
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 _logger = BaseLogger(__name__)
 
 class RAGentPlannedActionTool(RAGentTool):
     name = RAGENT_SCHEDULE_ACTION_TOOL_NAME
+    metadata = ToolMetadata(canonical_action="schedule")
     parameters = probatio.Schema(
         {
-            probatio.Required("action_request"): str,
+            probatio.Required("action_request", description=(
+                "Complete action plus exact target ID and settings, e.g. 'turn off light.desk'. "
+                "Never an entity ID alone."
+            )): str,
             probatio.Required("minutes"): probatio.All(
                 probatio.Coerce(int),
                 probatio.Range(min=1, max=1440),

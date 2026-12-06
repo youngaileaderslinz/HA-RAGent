@@ -175,6 +175,7 @@ class OpenAiLlmBackend(ALlmBaseBackend):
         if tools:
             request["tools"] = self.convert_tools_to_model_format(tools)
             request["tool_choice"] = "auto"
+            request["parallel_tool_calls"] = True
             required_tool_names, searched_tool_names = self.split_tool_names(tools)
             _logger.log_string(logging.DEBUG, f"Added {len(tools)} tools to OpenAI-compatible request: required_tools={required_tool_names}, searched_tools={searched_tool_names}")
 
@@ -213,7 +214,7 @@ class OpenAiLlmBackend(ALlmBaseBackend):
                                     pending = pending_tool_calls.setdefault(index, {"name": "", "arguments": ""})
 
                                     if function and function.name:
-                                        pending["name"] = function.name
+                                        pending["name"] += function.name
                                     if function and function.arguments:
                                         pending["arguments"] += function.arguments
                     break
@@ -229,7 +230,8 @@ class OpenAiLlmBackend(ALlmBaseBackend):
             if pending_tool_calls:
                 _logger.log_string(logging.DEBUG, f"LLM tool calls received from OpenAI-compatible backend: {list(pending_tool_calls.values())}")
 
-            for pending in pending_tool_calls.values():
+            for index in sorted(pending_tool_calls):
+                pending = pending_tool_calls[index]
                 if not pending["name"]:
                     continue
 

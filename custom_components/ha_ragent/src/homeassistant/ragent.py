@@ -76,10 +76,16 @@ from custom_components.ha_ragent.src.const import (
     TRACE,
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
     TRANSLATION_PROMPT_SEARCH_STALLED,
+    RAGENT_STREAMING_WORD_LIMIT,
     TRANSLATION_PROMPT_WEB_SEARCH,
+    TRANSLATION_PROMPT_WEB_SEARCH_NO_PROGRESS,
     TRANSLATION_PROMPT_PERSONA,
     TRANSLATION_PROMPT_AREAS,
     TRANSLATION_PROMPT_DEVICES,
+    TRANSLATION_PROMPT_MISSING_AREAS,
+    TRANSLATION_PROMPT_RECENT_ACTIONS,
+    TRANSLATION_PROMPT_FOLLOW_UP_DEVICES,
+    TRANSLATION_PROMPT_READING_REFERENCES,
     TRANSLATION_PROMPT_MEMORIES,
     TRANSLATION_PROMPT_INSTRUCTIONS,
     TRANSLATION_ERROR_BACKEND,
@@ -97,6 +103,7 @@ from custom_components.ha_ragent.src.const import (
 from custom_components.ha_ragent.src.utils import get_setting_value
 
 _logger = BaseLogger(__name__)
+_retrieval_summary_logger = BaseLogger(__name__ + ".retrieval_summary")
 
 # Older supported Home Assistant releases do not accept a session context yet.
 _CHAT_SESSION_SUPPORTS_CONTEXT = "context" in signature(chat_session.async_get_chat_session).parameters
@@ -166,7 +173,13 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
             max_age_seconds=remember_time * 60 if remember_time > 0 else float("inf"),
             limit=remember_num if remember_num > 0 else len(contexts),
         )
-        return HistoryRetriever.build_continuity_context(selected)
+        continuity = HistoryRetriever.build_continuity_context(selected)
+        # Reuse existing history vectors. Mere recency must not inject reading
+        # references into unrelated questions or a device-action follow-up.
+        related = {context.text for context, _weight in selected
+                   if HistoryRetriever.cosine_similarity(current_vector, vectors.get(context.key, [])) >= 0.2}
+        continuity.related_requests = tuple(request for request in continuity.requests if request in related)
+        return continuity
 
     async def _async_embed_history(self, contexts: list[TurnContext]) -> dict[str, list[float]]:
         config = dict(self.subentry.data)
@@ -321,6 +334,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         tool_helper = ToolHelper(self.hass, tool_list)
         exposed_tool_names = {tool.name for tool in tool_list}
         web_search_available = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME] in exposed_tool_names
+        supports_speech_stream = hasattr(chat_log, "async_add_delta_content_stream")
 
         formatted_index = 0
         formatted_messages: list[ChatMessage] = []
@@ -328,6 +342,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         failed_signatures: set[str] = set()
         completed_search_signatures: set[str] = set()
         seen_search_results: set[str] = set()
+        seen_web_results: set[str] = set()
+        web_search_guidance = ""
         stalled_search_iterations = 0
         final_response_only = False
         tool_calls_overall: List[Tuple[llm.ToolInput, Any]] = []
@@ -367,8 +383,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
             try:
                 request_tools = [] if final_response_only else tool_list
                 request_messages = formatted_messages
+                if web_search_guidance:
+                    request_messages = [*request_messages, ChatMessage(role="system", content=web_search_guidance)]
                 if final_response_only:
-                    request_messages = [*formatted_messages, ChatMessage(
+                    request_messages = [*request_messages, ChatMessage(
                         role="system", content=self.entry.translations.prompt(TRANSLATION_PROMPT_SEARCH_STALLED),
                     )]
                 _logger.log_payload(
@@ -385,8 +403,26 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     request_messages,
                     request_tools,
                 ), omit_links=web_search_available)
-                async with aclosing(response_stream.async_deltas()) as deltas:
-                    if hasattr(chat_log, "async_add_delta_content_stream"):
+                buffered_deltas: list[dict[str, str]] = []
+                speech_stream_started = False
+
+                async def speech_deltas():
+                    """Buffer short responses; assume longer responses are final."""
+                    nonlocal speech_stream_started
+                    async with aclosing(response_stream.async_deltas()) as deltas:
+                        async for delta in deltas:
+                            if speech_stream_started:
+                                yield delta
+                                continue
+                            buffered_deltas.append(delta)
+                            if len(response_stream.content.split()) > RAGENT_STREAMING_WORD_LIMIT:
+                                speech_stream_started = True
+                                for buffered_delta in buffered_deltas:
+                                    yield buffered_delta
+                                buffered_deltas.clear()
+
+                async with aclosing(speech_deltas()) as deltas:
+                    if supports_speech_stream:
                         async for _ in chat_log.async_add_delta_content_stream(user_input.agent_id, deltas):
                             pass
                     else:
@@ -410,6 +446,15 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
                 message_content = response_stream.content
                 timing_logger.log_timed_string(logging.DEBUG, "Cleaned assistant content from LLM response")
+
+                if not tool_calls_in_iteration and not speech_stream_started and supports_speech_stream:
+                    async def final_deltas():
+                        for delta in buffered_deltas:
+                            yield delta
+
+                    async with aclosing(final_deltas()) as deltas:
+                        async for _ in chat_log.async_add_delta_content_stream(user_input.agent_id, deltas):
+                            pass
 
                 history_tool_calls = [tool_helper.to_history_tool_call(call) for call in tool_calls_in_iteration]
                 timing_logger.log_timed_string(logging.DEBUG, "Converted tool calls to history format")
@@ -493,6 +538,19 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                             tool_result = await llm_api.async_call_tool(sanitized_tool_call)
                             parsed_tool_result = tool_helper.parse_tool_results(tool_result)
                             tool_succeeded = MessageHelper.tool_result_succeeded(parsed_tool_result)
+                            if is_web_search and tool_succeeded:
+                                # Compare evidence, not query wording or ranking. Keep
+                                # tools available so the model can change strategy.
+                                web_results = {
+                                    json.dumps(result, sort_keys=True, default=str)
+                                    for result in parsed_tool_result.get("results", [])
+                                }
+                                new_result_count = len(web_results - seen_web_results)
+                                seen_web_results.update(web_results)
+                                parsed_tool_result = {**parsed_tool_result, "new_result_count": new_result_count}
+                                web_search_guidance = "" if new_result_count else self.entry.translations.prompt(
+                                    TRANSLATION_PROMPT_WEB_SEARCH_NO_PROGRESS,
+                                )
                             history_candidates = None
                             if is_search_tool:
                                 if not tool_succeeded:
@@ -769,6 +827,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                             maximum=max_tools,
                             retrieval_method=retrieval_method,
                             llm_api=llm_api,
+                            continuity=continuity,
                         )
                     ) if llm_api else None
                 
@@ -833,6 +892,44 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     return ConversationResult(response=intent_response, conversation_id=user_input.conversation_id)
 
                 rule_prompt_content, state_prompt_content = rendered_prompts
+                follow_up_ids = {device.id for device in retriever.follow_up_devices}
+                follow_up_targets = [device.id for device in device_list if device.id in follow_up_ids]
+                reading_ids = {device.id for device in retriever.reading_reference_devices}
+                reading_targets = [device.id for device in device_list if device.id in reading_ids]
+                if reading_targets:
+                    state_prompt_content += "\n\n" + self.entry.translations.prompt(
+                        TRANSLATION_PROMPT_READING_REFERENCES,
+                    ).format(targets=", ".join(reading_targets))
+                if follow_up_targets:
+                    state_prompt_content += "\n\n" + self.entry.translations.prompt(
+                        TRANSLATION_PROMPT_FOLLOW_UP_DEVICES,
+                    ).format(targets=", ".join(follow_up_targets))
+                if retriever.missing_requested_areas:
+                    state_prompt_content += "\n\n" + self.entry.translations.prompt(
+                        TRANSLATION_PROMPT_MISSING_AREAS,
+                    ).format(areas=", ".join(sorted(retriever.missing_requested_areas)))
+                if continuity.latest_target_groups:
+                    recent_actions = [{
+                        "tool": group.tool,
+                        "entities": group.entities[:4],
+                        **({"other_entities": len(group.entities) - 4} if len(group.entities) > 4 else {}),
+                        **{field: getattr(group, field)[:4] for field in ("areas", "floors", "domains") if getattr(group, field)},
+                    } for group in continuity.latest_target_groups[:4]]
+                    state_prompt_content += "\n\n" + self.entry.translations.prompt(
+                        TRANSLATION_PROMPT_RECENT_ACTIONS,
+                    ).format(actions=json.dumps(recent_actions, ensure_ascii=False, separators=(",", ":")))
+                if _retrieval_summary_logger.is_enabled_for(logging.DEBUG):
+                    _retrieval_summary_logger.log_payload(
+                        "retrieval.summary", level=logging.DEBUG,
+                        conversation_id=user_input.conversation_id,
+                        request=user_input.text,
+                        devices=[device.id for device in device_list],
+                        follow_up_targets=follow_up_targets,
+                        reading_reference_targets=reading_targets,
+                        tools=[tool.name for tool in retrieved_tools],
+                        tool_schema_characters=sum(len(json.dumps(tool.to_tool_dict(), ensure_ascii=False)) for tool in retrieved_tools),
+                        rule_characters=len(rule_prompt_content), state_characters=len(state_prompt_content),
+                    )
                 history_manager.build_prompt_history(
                     chat_log,
                     user_input,

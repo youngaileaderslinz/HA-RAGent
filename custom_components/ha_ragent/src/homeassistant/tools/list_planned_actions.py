@@ -8,10 +8,12 @@ from custom_components.ha_ragent.src.homeassistant.tools.base_tool import RAGent
 
 from custom_components.ha_ragent.src.const import DOMAIN, RAGENT_LIST_SCHEDULED_ACTIONS_TOOL_NAME, RAGENT_SCHEDULED_ACTIONS
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 
 class RAGentListPlannedActionsTool(RAGentTool):
     name = RAGENT_LIST_SCHEDULED_ACTIONS_TOOL_NAME
+    metadata = ToolMetadata(canonical_action="list_scheduled_actions")
     parameters = probatio.Schema({})
 
     def __init__(self, hass: HomeAssistant, subentry_id: str, language: str | None = None) -> None:

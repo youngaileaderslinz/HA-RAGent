@@ -177,6 +177,18 @@ def test_compact_search_does_not_mark_unexposed_candidates_as_available() -> Non
     assert "candidate_tools" not in result
 
 
+def test_compact_lookup_is_not_a_device_action_confirmation() -> None:
+    result = MessageHelper.compact_tool_result_value(
+        "ha_ragent__HassSemanticSearch", {
+            "status": "ok", "results": [{"type": "device", "entity_id": "switch.desk", "summary": "switch; off"}],
+        },
+    )
+    assert result["status"] == "ok"
+    assert result["action_performed"] is False
+    assert result["results"][0]["entity_id"] == "switch.desk"
+    assert MessageHelper.compact_tool_result_value("ha_ragent__HassSemanticSearch", result) == result
+
+
 def test_compact_search_preserves_explicit_failure_status() -> None:
     result = MessageHelper.compact_tool_result_value(
         "ha_ragent__HassSemanticSearch", {"success": False, "error": []},
