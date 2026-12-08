@@ -432,7 +432,9 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 assistant_content = response_stream.response
                 timing_logger.log_timed_string(logging.DEBUG, f"LLM iteration {idx + 1} completed")
 
-                tool_calls_in_iteration = [] if final_response_only else tool_helper.parse_tool_calls(assistant_content)
+                tool_calls_in_iteration = (
+                    [] if final_response_only else tool_helper.parse_tool_calls(response_stream.tool_calls)
+                )
                 tool_calls_in_iteration = [
                     tool_helper.normalize_exposed_tool_call(call, exposed_tool_names) or call
                     for call in tool_calls_in_iteration

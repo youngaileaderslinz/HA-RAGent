@@ -25,7 +25,7 @@ from custom_components.ha_ragent.src.const import (
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.model_info import ModelInfo
-from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage
+from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage, ChatStreamChunk, ChatToolCall
 
 _logger = BaseLogger(__name__)
 
@@ -154,7 +154,7 @@ class OpenAiLlmBackend(ALlmBaseBackend):
         result = await client.models.list()
         return [model.id for model in result.data if model.id]
 
-    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[str, None]:
+    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[ChatStreamChunk, None]:
         prepared_messages = self.format_messages_for_backend(messages)
         request: Dict[str, Any] = {
             "model": get_setting_value(CONF_LLM_MODEL, config_subentry),
@@ -213,6 +213,8 @@ class OpenAiLlmBackend(ALlmBaseBackend):
                                     function = tool_call.function
                                     pending = pending_tool_calls.setdefault(index, {"name": "", "arguments": ""})
 
+                                    if tool_call.id:
+                                        pending.setdefault("id", tool_call.id)
                                     if function and function.name:
                                         pending["name"] += function.name
                                     if function and function.arguments:
@@ -235,16 +237,13 @@ class OpenAiLlmBackend(ALlmBaseBackend):
                 if not pending["name"]:
                     continue
 
-                tool_dict = {
-                    "tool": pending["name"],
-                    "arguments": pending["arguments"],
+                call: ChatToolCall = {
+                    "type": "function",
+                    "function": {"name": pending["name"], "arguments": pending["arguments"]},
                 }
-
-                yield (
-                    "\n```homeassistant\n"
-                    f"{json.dumps(tool_dict)}"
-                    "\n```\n"
-                )
+                if "id" in pending:
+                    call["id"] = pending["id"]
+                yield call
 
         except Exception as err:
             _logger.log_string(logging.ERROR, f"Error calling llama.cpp API through OpenAI client: {err}")

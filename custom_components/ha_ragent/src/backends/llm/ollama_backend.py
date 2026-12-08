@@ -27,7 +27,7 @@ from custom_components.ha_ragent.src.const import (
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.model_info import ModelInfo
-from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage
+from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage, ChatStreamChunk, ChatToolCall
 from custom_components.ha_ragent.src.const import RAGENT_CHAT_TRUNCATE_MAX_CHARS, RAGENT_CHAT_TRUNCATE_RETRIES
 
 _logger = BaseLogger(__name__)
@@ -167,7 +167,7 @@ class OllamaLlmBackend(ALlmBaseBackend):
         return prepared
     
     @retry_stream_connection_errors
-    async def _async_send_chat_request_once(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[str, None]:
+    async def _async_send_chat_request_once(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[ChatStreamChunk, None]:
         """Send one Ollama request while preserving streaming output."""
         session = async_get_clientsession(self._hass)
         emitted = kwargs.pop("_emitted", None)
@@ -228,11 +228,16 @@ class OllamaLlmBackend(ALlmBaseBackend):
                                 for tc in tool_calls:
                                     if "function" in tc:
                                         func = tc["function"]
-                                        tool_json = {
-                                            "tool": func.get("name", "unknown"),
-                                            "arguments": func.get("arguments", {})
+                                        call: ChatToolCall = {
+                                            "type": "function",
+                                            "function": {
+                                                "name": func.get("name", ""),
+                                                "arguments": func.get("arguments", {}),
+                                            },
                                         }
-                                        yield f"\n```homeassistant\n{json.dumps(tool_json)}\n```\n"
+                                        if tc.get("id"):
+                                            call["id"] = tc["id"]
+                                        yield call
 
                     except json.JSONDecodeError:
                         _logger.log_string(logging.DEBUG, f"Failed to parse Ollama response: {line}")
@@ -242,7 +247,7 @@ class OllamaLlmBackend(ALlmBaseBackend):
             raise
         return
 
-    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[str, None]:
+    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[ChatStreamChunk, None]:
         """Send a chat request to Ollama and retry with truncation when empty."""
         current_messages = messages
         max_chars = RAGENT_CHAT_TRUNCATE_MAX_CHARS

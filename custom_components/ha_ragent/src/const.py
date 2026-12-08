@@ -1,5 +1,3 @@
-import re
-
 PLATFORMS = ("conversation",)
 CONFIG_FLOW_VERSION = 2
 
@@ -276,10 +274,6 @@ CONF_TEMPERATURE = "rag_temperature"
 
 # Stream once visible response text exceeds this many whitespace-separated words.
 RAGENT_STREAMING_WORD_LIMIT = 20
-
-TOOL_START = "```homeassistant"
-TOOL_END = "```"
-TOOL_REGEX_PATTERN = re.compile(r"```homeassistant\s*(.*?)\s*```", re.DOTALL)
 
 DEVICE_ATTRIBUTES_TO_EXCLUDE = ["friendly_name", "persistent", "supported_features"]
 DEVICE_ATTRIBUTES_MAX_JSON_LENGTH = 100

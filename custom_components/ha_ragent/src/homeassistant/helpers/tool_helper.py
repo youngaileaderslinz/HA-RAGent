@@ -10,12 +10,12 @@ from homeassistant.helpers.entity_registry import RegistryEntry as EntityEntry
 
 from custom_components.ha_ragent.src.const import (
     RAGENT_SEMANTIC_SEARCH_TOOL_NAME,
-    TOOL_REGEX_PATTERN,
     RAGENT_SCHEDULE_ACTION_TOOL_NAME,
     RAGENT_TOOL_NAME_ALIASES,
 )
 from custom_components.ha_ragent.src.models.retrieval.lexical_index import normalize as normalize_lexical_text
 from custom_components.ha_ragent.src.models.retrieval.search_contract import normalized
+from custom_components.ha_ragent.src.models.chat.chat_message import ChatToolCall
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
@@ -54,36 +54,6 @@ class ToolHelper:
         if hasattr(tool_call, "id"):
             return ToolInput(id=tool_call.id, tool_name=tool_name, tool_args=arguments)
         return ToolInput(tool_name=tool_name, tool_args=arguments)
-
-    def _save_json_load(self, json_string: str) -> dict | None:
-        """Safely load a JSON string into a dictionary."""
-        if not isinstance(json_string, str):
-            return None
-
-        json_string = json_string.strip()
-
-        try:
-            return json.loads(json_string)
-        except json.JSONDecodeError as e:
-            _logger.log_string(logging.DEBUG, f"Failed to parse JSON: {e}")
-            return None
-
-    def _tool_string_to_dict(self, tool_string: str) -> dict | None:
-        """Convert a tool string to a dictionary."""
-        if not isinstance(tool_string, str):
-            return None
-
-        tool_string = tool_string.strip()
-
-        tool_json = None
-        first_brace = tool_string.find('{')
-        last_brace = tool_string.rfind('}')
-
-        if first_brace >= 0 and last_brace > first_brace:
-            json_str = tool_string[first_brace:last_brace + 1]
-            tool_json = self._save_json_load(json_str)
-                
-        return tool_json
 
     def _parse_original_name(self, original_name: str | None, parameters: dict[str, Any]) -> str | None:
         """Parse the original name from parameters."""
@@ -206,33 +176,35 @@ class ToolHelper:
             if floor_name:
                 parameters["floor"] = floor_name
 
-    def parse_tool_calls(self, llm_response: str) -> List[ToolInput]:
-        """Parse tool calls from LLM response using indexed tool metadata."""
+    def parse_tool_calls(self, tool_calls: list[ChatToolCall]) -> List[ToolInput]:
+        """Decode provider arguments and build Home Assistant tool inputs."""
         parsed_calls = []
-        
-        for match in TOOL_REGEX_PATTERN.finditer(llm_response):
-            tool_json = self._tool_string_to_dict(match.group(1))
-
-            if tool_json is None:
-                _logger.log_string(logging.DEBUG, f"Failed to parse tool call from LLM response: {match.group(1)}")
+        for call in tool_calls:
+            function = call["function"]
+            tool_name = function["name"]
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                _logger.log_string(logging.DEBUG, "Tool name missing in tool call")
                 continue
 
-            tool_name = tool_json.get("tool")
-            if not tool_name:
-                _logger.log_string(logging.DEBUG, f"Tool name missing in tool call: {tool_json}")
-                continue
-
-            parameters = tool_json.get("arguments")
+            parameters = function["arguments"]
             if isinstance(parameters, str):
-                parameters = self._save_json_load(parameters)
+                try:
+                    parameters = json.loads(parameters)
+                except json.JSONDecodeError as err:
+                    _logger.log_string(logging.DEBUG, f"Invalid JSON arguments for {tool_name}: {err}")
+                    continue
 
             if not isinstance(parameters, dict):
-                _logger.log_string(logging.DEBUG, f"Empty tool arguments: {tool_json.get('arguments')}")
+                _logger.log_string(logging.DEBUG, f"Expected object arguments for {tool_name}")
                 continue
 
+            parameters = dict(parameters)
             self._parse_parameters(parameters, self._tool_metadata_index.get(tool_name))
-            parsed_call = ToolInput(tool_name=tool_name, tool_args=parameters)
-            parsed_calls.append(parsed_call)
+            call_id = call.get("id")
+            if call_id:
+                parsed_calls.append(ToolInput(id=call_id, tool_name=tool_name, tool_args=parameters))
+            else:
+                parsed_calls.append(ToolInput(tool_name=tool_name, tool_args=parameters))
 
         return parsed_calls
 

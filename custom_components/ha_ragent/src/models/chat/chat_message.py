@@ -9,6 +9,8 @@ class ChatToolCall(TypedDict):
     type: NotRequired[Literal["function"]]
     function: ChatFunction
 
+ChatStreamChunk = str | ChatToolCall
+
 class ChatToolFailure(TypedDict):
     success: Literal[False]
     tool: str
