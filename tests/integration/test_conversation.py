@@ -40,6 +40,10 @@ from custom_components.ha_ragent.src.models.retrieval.scored_result import Score
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
+def _tool_call(name, arguments):
+    return {"function": {"name": name, "arguments": arguments}}
+
+
 @pytest.mark.parametrize("combined_prompt", [False, True])
 @pytest.mark.parametrize("language", ["en", "de"])
 @pytest.mark.parametrize("include_web_prompt", [False, True])
@@ -68,9 +72,9 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
         requests.append([dict(message) for message in messages])
         assert [tool.name for tool in exposed] == [web_tool.name]
         if len(requests) == 1:
-            yield "```homeassistant\n" + json.dumps({"tool": web_tool.name, "arguments": {
+            yield _tool_call(web_tool.name, {
                 "query": "stock market news", "category": "news", "time_range": "day",
-            }}) + "\n```"
+            })
         elif len(requests) == 2:
             for chunk in "1. [Market update](https://example.test/news): stocks rose. https://example.test/news":
                 yield chunk
@@ -171,10 +175,10 @@ def test_web_search_reports_repeated_evidence_without_disabling_tools(language):
         if len(requests) in (6, 8):
             yield "I could not verify that version from the available sources."
         else:
-            yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": {
+            yield _tool_call(name, {
                 "query": f"robotics query {len(requests)}",
                 "category": "news" if len(requests) == 1 else "general",
-            }}) + "\n```"
+            })
 
     agent = SimpleNamespace(
         hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
@@ -269,7 +273,7 @@ def test_search_loops_stop_without_blocking_new_information(
         results = [message["content"] for message in messages if message["role"] == "tool"]
         if not tools:
             if scenario == "final_tool_attempt":
-                yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+                yield _tool_call("VendorAction", {})
             yield "The office"
             if streaming:
                 assert deltas == [], "A short answer started speaking before generation finished"
@@ -304,7 +308,7 @@ def test_search_loops_stop_without_blocking_new_information(
             arguments["filters"] = {"state": "on" if iteration == 3 else "off"}
         elif scenario == "after_action" and iteration == 2:
             tool_name, arguments = action_name, {}
-        yield "```homeassistant\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```"
+        yield _tool_call(tool_name, arguments)
 
     history = HistoryManager({})
     history.append_message(ragent_module.conversation.UserContent(content="Check the office lights"))
@@ -385,7 +389,7 @@ def test_device_search_recovers_argument_errors_without_detail(compact_search, i
             assert all("off" in item["summary"] for item in results["results"])
             yield "The office lights are off."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": search.name, "arguments": arguments}) + "\n```"
+        yield _tool_call(search.name, arguments)
 
     agent = SimpleNamespace(
         hass=search.hass,
@@ -457,14 +461,16 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
         n = len(requests)
         if n == 1:
             if discover_device:
-                yield "```homeassistant\n" + json.dumps({"tool": "ha_ragent__HassSemanticSearch", "arguments": {
-                    "search_queries": ["office lights"], "scope": "devices"}}) + "\n```\n"
+                yield _tool_call("ha_ragent__HassSemanticSearch", {
+                    "search_queries": ["office lights"], "scope": "devices",
+                })
             args = {"search_queries": ["office lights"], "scope": "tools"}
             name = "ha_ragent__HassSemanticSearch"
         elif n == 2:
             if "devices" in selected:
-                yield "```homeassistant\n" + json.dumps({"tool": "ha_ragent__HassSemanticSearch", "arguments": {
-                    "operation": "detail", "result_id": selected["devices"], "scope": "devices"}}) + "\n```\n"
+                yield _tool_call("ha_ragent__HassSemanticSearch", {
+                    "operation": "detail", "result_id": selected["devices"], "scope": "devices",
+                })
             args = {"operation": "detail", "result_id": selected["tools"], "scope": "tools"}
             name = "ha_ragent__HassSemanticSearch"
         elif n == 3 and available and not scheduled:
@@ -473,11 +479,9 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
         else:
             yield "Done."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": args}) + "\n```"
+        yield _tool_call(name, args)
         if n == 1 and web_search:
-            yield "\n```homeassistant\n" + json.dumps({
-                "tool": web_search_name, "arguments": {"query": "office lighting"},
-            }) + "\n```"
+            yield _tool_call(web_search_name, {"query": "office lighting"})
 
     agent = SimpleNamespace(
         hass=api.hass, entry=SimpleNamespace(llm_backend=SimpleNamespace(async_send_chat_request=send),
@@ -651,7 +655,7 @@ def test_corrective_search_exposes_tools_only_when_explicitly_requested(availabl
         else:
             yield "Done."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```"
+        yield _tool_call(tool_name, arguments)
 
     agent = SimpleNamespace(
         hass=SimpleNamespace(),
@@ -730,10 +734,9 @@ def test_streaming_only_speaks_short_final_response_and_stores_each_message_once
         if requests <= tool_rounds:
             if commentary in {"before", "both"}:
                 yield "I will perform the action.\n"
-            yield "```home"
-            assert api.async_call_tool.await_count == (requests - 1) * int(exposed)
             arguments = {"note": "word " * argument_words} if argument_words else {}
-            yield "assistant\n" + json.dumps({"tool": "VendorAction", "arguments": arguments}) + "\n```"
+            yield _tool_call("VendorAction", arguments)
+            assert api.async_call_tool.await_count == (requests - 1) * int(exposed)
             if commentary in {"after", "both"}:
                 yield "\nThe action is complete."
         else:
@@ -843,7 +846,7 @@ def test_streaming_does_not_speak_intermediate_text_when_no_final_answer(outcome
         assert deltas == []
         if requests == 1:
             yield "I will perform the action.\n"
-            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield _tool_call("VendorAction", {})
             yield "\nThe action is complete."
         elif outcome == "backend_error":
             yield "Partial answer"
@@ -905,7 +908,7 @@ def test_long_answer_streams_after_word_limit_and_closes_on_failure(language, ou
         assert deltas == []
         if len(requests) == 1:
             yield "I will perform the action.\n"
-            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield _tool_call("VendorAction", {})
             yield "\nFinished the tool call."
         else:
             assert tools
@@ -1020,7 +1023,7 @@ def test_device_action_respects_scope_when_model_omits_target(
         model_requests.append(list(messages))
         if len(model_requests) == 1 or (len(model_requests) == 2 and expected == "retry"):
             args = tool_args if len(model_requests) == 1 else {**tool_args, target_field: target_id}
-            yield f'```homeassistant\n{json.dumps({"tool": tool.name, "arguments": args})}\n```'
+            yield _tool_call(tool.name, args)
         else:
             yield "Which device?" if expected is None else "Done."
 

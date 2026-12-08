@@ -179,7 +179,7 @@ def test_native_tool_schemas_reach_both_backends_unchanged(monkeypatch, provider
 def test_parallel_tool_calls_execute_once_and_return_all_results(monkeypatch, provider, middle_fails):
     """Exercise provider streams through execution and the next model request."""
     name = "HassShoppingListAddItem"
-    items = ["1.5 kg flour", "6 eggs", "500 ml milk"]
+    items = ["1.5 kg flour", "6 eggs", "500 ml milk (label: ```)"]
     calls = [{"function": {"name": name, "arguments": {"item": item}}} for item in items]
     requests = []
 
@@ -272,8 +272,10 @@ def test_parallel_tool_calls_execute_once_and_return_all_results(monkeypatch, pr
     results = [message for message in follow_up if message["role"] == "tool"]
     assert len(results) == 3
     if provider == "openai":
-        assert len({call["id"] for call in history_calls}) == 3
-        assert [message["tool_call_id"] for message in results] == [call["id"] for call in history_calls]
+        provider_ids = [f"provider_{index}" for index in range(len(items))]
+        assert [call.id for call in executed] == provider_ids
+        assert [call["id"] for call in history_calls] == provider_ids
+        assert [message["tool_call_id"] for message in results] == provider_ids
     else:
         assert [message["tool_name"] for message in results] == [name] * 3
     payloads = [json.loads(message["content"]) for message in results]

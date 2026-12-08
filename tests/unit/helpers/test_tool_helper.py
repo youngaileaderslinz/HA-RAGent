@@ -10,6 +10,10 @@ from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 
 
+def _call(name, arguments):
+    return {"function": {"name": name, "arguments": arguments}}
+
+
 def test_sanitizer_keeps_explicit_room_with_duplicate_device_names() -> None:
     tool = LlmTool("HassTurnOn", "", metadata=ToolMetadata(is_area_aware=True))
     helper = ToolHelper(Mock(), [tool])
@@ -50,8 +54,7 @@ def test_sanitizer_preserves_explicit_entity_id_list_for_exclusion_request() -> 
     )
     helper = ToolHelper(Mock(), [tool])
     arguments = {"entity_id": ["fan.ceiling", "fan.desk"], "domain": ["fan"]}
-    response = f'```homeassistant\n{json.dumps({"tool": tool.name, "arguments": arguments})}\n```'
-    [call] = helper.parse_tool_calls(response)
+    [call] = helper.parse_tool_calls([_call(tool.name, arguments)])
 
     sanitized = helper.sanitize_tool_call(
         call,
@@ -105,11 +108,9 @@ def test_parse_tool_call_preserves_friendly_name() -> None:
     """A friendly-name target must survive nested argument parsing."""
     hass = Mock()
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": "{\\"name\\":\\"Light Strip\\",\\"area\\":\\"Guest Bedroom\\"}"}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([
+        _call("HassTurnOn", json.dumps({"name": "Light Strip", "area": "Guest Bedroom"})),
+    ])
 
     assert len(calls) == 1
     assert calls[0].tool_name == "HassTurnOn"
@@ -119,17 +120,24 @@ def test_parse_tool_call_preserves_friendly_name() -> None:
     }
     hass.states.get.assert_not_called()
 
-def test_parse_tool_call_preserves_apostrophes_in_json_strings() -> None:
-    """Valid JSON strings containing apostrophes must not be rewritten."""
+def test_parse_tool_call_preserves_json_string_values() -> None:
     helper = ToolHelper(Mock())
-    response = """```homeassistant
-{"tool": "HassRememberFact", "arguments": {"memory": "The guest's reading lamp is dimmable."}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    memory = {"memory": "The guest's note includes literal ``` markers."}
+    calls = helper.parse_tool_calls([_call("HassRememberFact", memory)])
 
     assert len(calls) == 1
-    assert calls[0].tool_args == {"memory": "The guest's reading lamp is dimmable."}
+    assert calls[0].tool_args == memory
+
+
+def test_parse_tool_calls_rejects_malformed_and_non_object_json() -> None:
+    helper = ToolHelper(Mock())
+    calls = helper.parse_tool_calls([
+        _call("BrokenCall", '{"unfinished":'),
+        _call("ArrayCall", '["item"]'),
+        _call("EmptyCall", "{}"),
+    ])
+
+    assert [call.tool_name for call in calls] == ["EmptyCall"]
 
 
 def test_unknown_tool_arguments_are_preserved_exactly_from_live_schema() -> None:
@@ -140,11 +148,7 @@ def test_unknown_tool_arguments_are_preserved_exactly_from_live_schema() -> None
         "original_name": "schema-owned original",
         "options": {"mode": "turbo", "levels": [1, 2]},
     }
-    response = f'''```homeassistant
-{{"tool": "VendorExecute", "arguments": {json.dumps(arguments)}}}
-```'''
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([_call("VendorExecute", arguments)])
     execution_call = helper.to_home_assistant_tool_call(calls[0])
 
     assert execution_call.tool_args == arguments
@@ -155,11 +159,9 @@ def test_parse_tool_call_uses_device_class_as_missing_domain() -> None:
     hass = Mock()
     hass.states.get.return_value = None
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": {"name": "Kitchen Window", "device_class": ["window"]}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([
+        _call("HassTurnOn", {"name": "Kitchen Window", "device_class": ["window"]}),
+    ])
 
     assert len(calls) == 1
     assert calls[0].tool_args == {
@@ -171,11 +173,9 @@ def test_parse_tool_call_prefers_explicit_domain() -> None:
     """An explicit domain takes precedence over the device class fallback."""
     hass = Mock()
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": {"area": "Living Room", "domain": ["light"], "device_class": ["switch"]}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([
+        _call("HassTurnOn", {"area": "Living Room", "domain": ["light"], "device_class": ["switch"]}),
+    ])
 
     assert len(calls) == 1
     assert calls[0].tool_args == {
@@ -195,16 +195,14 @@ def test_parse_tool_call_converts_entity_id_and_resolves_friendly_name(
     )
     monkeypatch.setattr(tool_helper_module, "entity_registry", None)
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": {"entity_id": "light.bedroom_ceiling"}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    arguments = {"entity_id": "light.bedroom_ceiling"}
+    calls = helper.parse_tool_calls([_call("HassTurnOn", arguments)])
 
     assert calls[0].tool_args == {
         "friendly_name": "Bedroom Ceiling Light",
         "original_name": "light.bedroom_ceiling",
     }
+    assert arguments == {"entity_id": "light.bedroom_ceiling"}
     hass.states.get.assert_called_once_with("light.bedroom_ceiling")
 
 def test_parse_tool_call_finds_domain_from_entity_id(monkeypatch) -> None:
@@ -214,11 +212,9 @@ def test_parse_tool_call_finds_domain_from_entity_id(monkeypatch) -> None:
     hass.states.get.return_value = None
     monkeypatch.setattr(tool_helper_module, "entity_registry", None)
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": {"entity_id": "switch.bedroom_fan"}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([
+        _call("HassTurnOn", {"entity_id": "switch.bedroom_fan"}),
+    ])
 
     assert calls[0].tool_args == {
         "friendly_name": "switch.bedroom_fan",
@@ -233,11 +229,9 @@ def test_parse_tool_call_preserves_name_without_domain_aware_metadata() -> None:
         attributes={"friendly_name": "Bedroom 2 Ceiling Light"}
     )
     helper = ToolHelper(hass)
-    response = """```homeassistant
-{"tool": "HassTurnOn", "arguments": {"name": "bedroom_2_ceiling_light", "domain": ["light"]}}
-```"""
-
-    calls = helper.parse_tool_calls(response)
+    calls = helper.parse_tool_calls([
+        _call("HassTurnOn", {"name": "bedroom_2_ceiling_light", "domain": ["light"]}),
+    ])
 
     assert calls[0].tool_args["name"] == "bedroom_2_ceiling_light"
     assert "original_name" not in calls[0].tool_args
