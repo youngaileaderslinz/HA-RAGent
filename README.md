@@ -26,7 +26,7 @@ New AI RAGent entries use the current translated **Rule Prompt** and **State Pro
 
 ### OpenAI-compatible backends
 
-OpenAI-compatible backends have been tested only with **llama.cpp**. Compatibility with other providers is not guaranteed. Test your chosen backend before using it in production.
+OpenAI-compatible backends have been tested only with **llama.cpp** and **Strata**. Compatibility with other providers is not guaranteed. Test your chosen backend before using it in production.
 
 ## Installation
 
