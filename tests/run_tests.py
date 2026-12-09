@@ -75,7 +75,7 @@ def run_tests_in_container(suite: str, arguments: list[str]) -> None:
 
 def main() -> None:
     arguments = sys.argv[1:]
-    suite = "system"
+    suite = "unit"
     if arguments and arguments[0] in {"unit", "integration", "system", "all"}:
         suite = arguments.pop(0)
     if suite in {"unit", "integration", "all"}:
