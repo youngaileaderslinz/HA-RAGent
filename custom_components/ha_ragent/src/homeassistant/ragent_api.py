@@ -16,6 +16,7 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.homeassistant.tools.base_tool import RAGentTool
 
 from custom_components.ha_ragent.src.homeassistant.tools.planned_action import RAGentPlannedActionTool
 from custom_components.ha_ragent.src.homeassistant.tools.cancel_all_planned_actions import RAGentCancelAllPlannedActionsTool
@@ -31,6 +32,17 @@ def resolve_llm_api_id(api_id: str) -> str:
     """Route the built-in Assist selection through the HA-RAGent API."""
     assist_api_id = getattr(llm, "LLM_API_ASSIST", "assist")
     return RAGENT_LLM_API_ID if api_id == assist_api_id else api_id
+
+
+def tool_translation_key(tool: Any) -> str:
+    """Use bundled descriptions only for tools that own those translations."""
+    while isinstance(tool, getattr(llm, "NamespacedTool", ())):
+        tool = tool.tool
+    if isinstance(tool, RAGentTool):
+        return RAGENT_TOOL_NAMES_BY_PREFIXED_NAME.get(tool.name, tool.name)
+    if isinstance(tool, getattr(llm, "IntentTool", ())):
+        return tool.intent_type
+    return ""
 
 
 class RAGentAugmentedAPIInstance(llm.APIInstance):
@@ -84,9 +96,8 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
             elif tool_name == RAGentForgetTool.name:
                 self.tools.append(forget_tool)
             else:
-                base_tool_name = tool_name.rsplit("__", 1)[-1]
-                if translations.has_tool(base_tool_name):
-                    tool.description = translations.tool(base_tool_name)
+                if (key := tool_translation_key(tool)) and translations.has_tool(key):
+                    tool.description = translations.tool(key)
                 self.tools.append(tool)
 
         if RAGentAugmentedAPIInstance._check_if_tool_exists(RAGentSemanticSearchTool.name, wrapped_tools):
@@ -123,7 +134,7 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
 
     @staticmethod
     def _is_tool_name(actual_name: str | None, canonical_name: str) -> bool:
-        actual_base_name = str(actual_name or "").rsplit("__", 1)[-1]
+        actual_base_name = str(actual_name or "").removeprefix(f"{DOMAIN}__")
         return actual_base_name in (
             canonical_name,
             *RAGENT_TOOL_NAME_ALIASES.get(canonical_name, ()),
@@ -149,9 +160,9 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
         if translations is not None:
             self.translations = translations
         for tool in self.tools:
-            if translations is not None and hasattr(tool, "translations"):
+            if translations is not None and isinstance(tool, RAGentTool):
                 tool.translations = translations
-                tool.description = translations.tool(tool.name.rsplit("__", 1)[-1])
+                tool.description = translations.tool(tool_translation_key(tool))
             if isinstance(tool, RAGentSemanticSearchTool):
                 tool.entry_id = entry_id
                 tool.subentry_id = subentry_id

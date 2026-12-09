@@ -249,10 +249,12 @@ class ConversationRetriever:
             _logger.log_string(logging.ERROR, f"Error retrieving tools from vector DB: {err}")
             return required_tools
 
-        excluded = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES) | set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
-        scored = [result for result in scored if result.item.name not in excluded
-                  and result.item.name.rsplit("__", 1)[-1] not in excluded]
-        lexical = [tool for tool in lexical if tool.name not in excluded and tool.name.rsplit("__", 1)[-1] not in excluded]
+        excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
+        omitted_names = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES) | excluded
+        scored = [result for result in scored if result.item.name not in omitted_names
+                  and (not excluded or result.item.name.rsplit("__", 1)[-1] not in excluded)]
+        lexical = [tool for tool in lexical if tool.name not in omitted_names
+                   and (not excluded or tool.name.rsplit("__", 1)[-1] not in excluded)]
         # Startup discovery can include tools (notably satellite timers) that
         # are unavailable to this conversation's live API. Never advertise them
         # merely because an old embedding exists.
@@ -262,17 +264,24 @@ class ConversationRetriever:
             scored = [result for result in scored if result.item.name in live_names]
             lexical = [tool for tool in lexical if tool.name in live_names]
         language = getattr(getattr(llm_api, "llm_context", None), "language", None)
-        if language and retrieval_method == RETRIEVAL_METHOD_AUTOMATIC:
+        if lexical and language and retrieval_method == RETRIEVAL_METHOD_AUTOMATIC and isinstance(live_tools, (list, tuple)):
             translations = RAGentTranslations(language)
             if translations.language != "en":
-                # The vector index stays shared. Use the turn's own language
-                # for lexical evidence on tools with localized documentation.
-                localized = []
-                for tool in lexical:
-                    name = tool.name.rsplit("__", 1)[-1]
-                    description = translations.get("Tools", name)
-                    localized.append(replace(tool, description=description) if description else tool)
-                lexical = localized
+                from custom_components.ha_ragent.src.homeassistant.ragent_api import tool_translation_key
+
+                # The vector index stays shared. Use localized lexical evidence
+                # when the live tool owns a bundled translation.
+                descriptions = {
+                    tool.name: translations.get("Tools", key)
+                    for tool in live_tools
+                    if (key := tool_translation_key(tool))
+                }
+                if descriptions:
+                    lexical = [
+                        replace(tool, description=description)
+                        if (description := descriptions.get(tool.name)) and description != tool.description else tool
+                        for tool in lexical
+                    ]
 
         def live_selection(tools: list[LlmTool]) -> list[LlmTool]:
             if not isinstance(live_tools, (list, tuple)):

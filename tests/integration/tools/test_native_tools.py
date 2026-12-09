@@ -8,11 +8,16 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry, intent, llm
 
-from custom_components.ha_ragent.src.const import DOMAIN, RAGENT_LLM_API_ID, RAGENT_PREFIXED_TOOL_NAMES_BY_NAME
+from custom_components.ha_ragent.src.const import (
+    DOMAIN, RAGENT_LLM_API_ID, RAGENT_PREFIXED_REQUIRED_TOOL_NAMES, RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
+)
 from custom_components.ha_ragent.src.homeassistant.extractors.tool_extractor import ToolExtractor
+from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
+from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
 from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance, RAGentLLMAPI
 from custom_components.ha_ragent.src.homeassistant.tools.list_planned_actions import RAGentListPlannedActionsTool
 from custom_components.ha_ragent.src.homeassistant.tools.remember_fact import RAGentRememberTool
+from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
@@ -20,6 +25,11 @@ from custom_components.ha_ragent.src.translation import RAGentTranslations
 class ToolResult:
     data: dict
     error: bool = False
+
+
+@pytest.fixture(scope="module", autouse=True)
+def load_default_tool_translations():
+    RAGentTranslations.default("en")
 
 
 def test_registered_ragent_api_can_be_loaded_through_home_assistant(monkeypatch):
@@ -104,6 +114,43 @@ def test_scoped_api_dispatches_with_native_home_assistant_signature(monkeypatch)
     assert result.error is False
     assert result.data["count"] == 0
     wrapped.async_call_tool.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name", ["HassTurnOn", "HassScheduleAction", "VendorCalibration"])
+def test_german_tool_selection_preserves_a_vendor_description(monkeypatch, name):
+    translations = RAGentTranslations.default("de")
+    context = SimpleNamespace(language="de", context=None, device_id=None)
+    query = "Bewässerung kalibrieren"
+    parameters = {"type": "object", "properties": {"profile_id": {"type": "string"}}}
+    vendor = llm.NamespacedTool("vendor", SimpleNamespace(
+        name=name, title=None, description=query, parameters=parameters,
+        annotations=llm.ToolAnnotations(), integration="vendor",
+    ))
+    vendor.translations = object()
+    vendor_translations = vendor.translations
+    alternative = SimpleNamespace(name="VendorDiagnostics", description="Bewässerung prüfen", parameters={})
+    catalog = [LlmTool(vendor.name, vendor.description, parameters=parameters),
+               LlmTool(alternative.name, alternative.description)]
+    monkeypatch.setattr(SourceRetriever, "async_retrieve_sources", AsyncMock(return_value=([], catalog)))
+    entry = SimpleNamespace(options={}, vector_db_backend=None, translations=translations)
+    hass = SimpleNamespace(data={DOMAIN: {"entry": entry}})
+    wrapped = SimpleNamespace(tools=[vendor, alternative], async_call_tool=AsyncMock())
+    api = RAGentAugmentedAPIInstance(hass, wrapped, "entry", "agent", context, "conversation.test")
+    api.set_search_scope("entry", "agent")
+    retriever = ConversationRetriever(hass, entry, "entry", "agent", SimpleNamespace(data={}))
+
+    tools = asyncio.run(retriever.async_retrieve_tools(
+        [], query, minimum=1, maximum=1, retrieval_method="automatic", llm_api=api,
+    ))
+
+    tool, = [tool for tool in tools if tool.name not in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES]
+    assert tool.name == vendor.name
+    assert tool.description == query
+    assert tool.parameters == parameters
+    assert vendor.translations is vendor_translations
+    call = llm.ToolInput(tool_name=tool.name, tool_args={"profile_id": "greenhouse"})
+    asyncio.run(api.async_call_tool(call))
+    wrapped.async_call_tool.assert_awaited_once_with(call)
 
 
 @pytest.mark.parametrize("extra,expected,raises", [
