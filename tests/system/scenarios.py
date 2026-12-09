@@ -12,6 +12,7 @@ import importlib.util
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+SCENARIO_CATALOG = HERE / "expectations.json"
 
 
 @dataclass(frozen=True)
@@ -95,9 +96,10 @@ def expand_states(states: dict, fixture: dict[str, Entity]) -> dict:
     return result
 
 
-def load_scenarios(path: Path = HERE / "expectations.json") -> list[Scenario]:
+def load_scenarios(path: Path | None = None) -> list[Scenario]:
     """Share state expectations across translations; keep language checks local."""
-    catalog = json.loads(path.read_text(encoding="utf-8"))
+    source = path or SCENARIO_CATALOG
+    catalog = json.loads(source.read_text(encoding="utf-8"))
     scenarios = []
     for case_id, config in catalog.items():
         if not re.fullmatch(r"[A-Z]\d{2}", case_id) or not config.get("steps"):

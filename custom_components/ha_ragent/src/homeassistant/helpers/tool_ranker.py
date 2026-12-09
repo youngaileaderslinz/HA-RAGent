@@ -439,12 +439,11 @@ class ToolRanker:
         }
         # Confidence pruning uses the exact combined action/broad corpus that
         # determines tool ranking, rather than a separate approximation.
-        _action_scores, recomputed_lexical = ToolRanker.tool_lexical_scores(tools, query)
-        signals["lexical"] = (
-            {name: ranking_evidence["lexical"].get(name, 0.0) for name in names}
-            if ranking_evidence and "lexical" in ranking_evidence
-            else recomputed_lexical
-        )
+        if ranking_evidence and "lexical" in ranking_evidence:
+            lexical = ranking_evidence["lexical"]
+            signals["lexical"] = {name: lexical.get(name, 0.0) for name in names}
+        else:
+            _, signals["lexical"] = ToolRanker.tool_lexical_scores(tools, query)
         assessment = RetrievalConfidence.assess_distribution_confidence(
             names,
             signals,

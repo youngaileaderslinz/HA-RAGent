@@ -9,6 +9,7 @@ from homeassistant.util import dt as dt_util
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from custom_components.ha_ragent.src.const import (
+    CONF_EXCLUDED_TOOLS,
     CONF_LLM_HASS_API,
     CONF_MAX_TOOL_CALL_ITERATIONS,
     CONF_MAX_DEVICES_TO_EXTRACT,
@@ -40,6 +41,10 @@ from custom_components.ha_ragent.src.models.retrieval.scored_result import Score
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
+def _tool_call(name, arguments):
+    return {"function": {"name": name, "arguments": arguments}}
+
+
 @pytest.mark.parametrize("combined_prompt", [False, True])
 @pytest.mark.parametrize("language", ["en", "de"])
 @pytest.mark.parametrize("include_web_prompt", [False, True])
@@ -68,9 +73,9 @@ def test_web_search_results_and_guidance_survive_follow_up_turns(combined_prompt
         requests.append([dict(message) for message in messages])
         assert [tool.name for tool in exposed] == [web_tool.name]
         if len(requests) == 1:
-            yield "```homeassistant\n" + json.dumps({"tool": web_tool.name, "arguments": {
+            yield _tool_call(web_tool.name, {
                 "query": "stock market news", "category": "news", "time_range": "day",
-            }}) + "\n```"
+            })
         elif len(requests) == 2:
             for chunk in "1. [Market update](https://example.test/news): stocks rose. https://example.test/news":
                 yield chunk
@@ -171,10 +176,10 @@ def test_web_search_reports_repeated_evidence_without_disabling_tools(language):
         if len(requests) in (6, 8):
             yield "I could not verify that version from the available sources."
         else:
-            yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": {
+            yield _tool_call(name, {
                 "query": f"robotics query {len(requests)}",
                 "category": "news" if len(requests) == 1 else "general",
-            }}) + "\n```"
+            })
 
     agent = SimpleNamespace(
         hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
@@ -269,7 +274,7 @@ def test_search_loops_stop_without_blocking_new_information(
         results = [message["content"] for message in messages if message["role"] == "tool"]
         if not tools:
             if scenario == "final_tool_attempt":
-                yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+                yield _tool_call("VendorAction", {})
             yield "The office"
             if streaming:
                 assert deltas == [], "A short answer started speaking before generation finished"
@@ -304,7 +309,7 @@ def test_search_loops_stop_without_blocking_new_information(
             arguments["filters"] = {"state": "on" if iteration == 3 else "off"}
         elif scenario == "after_action" and iteration == 2:
             tool_name, arguments = action_name, {}
-        yield "```homeassistant\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```"
+        yield _tool_call(tool_name, arguments)
 
     history = HistoryManager({})
     history.append_message(ragent_module.conversation.UserContent(content="Check the office lights"))
@@ -385,7 +390,7 @@ def test_device_search_recovers_argument_errors_without_detail(compact_search, i
             assert all("off" in item["summary"] for item in results["results"])
             yield "The office lights are off."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": search.name, "arguments": arguments}) + "\n```"
+        yield _tool_call(search.name, arguments)
 
     agent = SimpleNamespace(
         hass=search.hass,
@@ -413,7 +418,7 @@ def test_device_search_recovers_argument_errors_without_detail(compact_search, i
     (True, False, False), (False, False, False), (True, True, False), (True, False, True),
 ])
 @pytest.mark.parametrize("discover_device", [False, True])
-def test_compact_search_defers_live_schema_until_detail_and_executes(
+def test_compact_tool_search_exposes_live_schema_for_the_next_model_call(
     available, scheduled, web_search, discover_device, compact_search,
 ):
     from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
@@ -431,18 +436,13 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
     api._wrapped_api = SimpleNamespace()
     exposed = []
     requests = []
-    selected = {}
     schemas = []
     web_search_name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
     web_queries = []
 
     async def execute(call):
         if call.tool_name.endswith("HassSemanticSearch"):
-            result = await search._async_call(call)
-            if "results" in result:
-                for candidate in result["results"]:
-                    selected.setdefault(candidate["type"] + "s", candidate["id"])
-            return result
+            return await search._async_call(call)
         if call.tool_name == web_search_name:
             web_queries.append(call.tool_args["query"])
             return {"success": True, "results": []}
@@ -457,27 +457,20 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
         n = len(requests)
         if n == 1:
             if discover_device:
-                yield "```homeassistant\n" + json.dumps({"tool": "ha_ragent__HassSemanticSearch", "arguments": {
-                    "search_queries": ["office lights"], "scope": "devices"}}) + "\n```\n"
+                yield _tool_call("ha_ragent__HassSemanticSearch", {
+                    "search_queries": ["office lights"], "scope": "devices",
+                })
             args = {"search_queries": ["office lights"], "scope": "tools"}
             name = "ha_ragent__HassSemanticSearch"
-        elif n == 2:
-            if "devices" in selected:
-                yield "```homeassistant\n" + json.dumps({"tool": "ha_ragent__HassSemanticSearch", "arguments": {
-                    "operation": "detail", "result_id": selected["devices"], "scope": "devices"}}) + "\n```\n"
-            args = {"operation": "detail", "result_id": selected["tools"], "scope": "tools"}
-            name = "ha_ragent__HassSemanticSearch"
-        elif n == 3 and available and not scheduled:
+        elif n == 2 and available and not scheduled:
             args = {"name": "light.office_0"}
             name = action.name
         else:
             yield "Done."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": name, "arguments": args}) + "\n```"
+        yield _tool_call(name, args)
         if n == 1 and web_search:
-            yield "\n```homeassistant\n" + json.dumps({
-                "tool": web_search_name, "arguments": {"query": "office lighting"},
-            }) + "\n```"
+            yield _tool_call(web_search_name, {"query": "office lighting"})
 
     agent = SimpleNamespace(
         hass=api.hass, entry=SimpleNamespace(llm_backend=SimpleNamespace(async_send_chat_request=send),
@@ -492,8 +485,9 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
         agent, api, SimpleNamespace(agent_id="agent", language="en", conversation_id="turn"), initial,
         SimpleNamespace(content=[]), history, [], "Control office lights", ContinuityContext(), scheduled_request=scheduled))
     assert result.response.error_code is None
-    assert requests[0][0] == requests[1][0] == [tool.name for tool in initial]
-    assert (action.name in requests[2][0]) == (available and not scheduled)
+    assert requests[0][0] == [tool.name for tool in initial]
+    assert (action.name in requests[1][0]) == (available and not scheduled)
+    assert len(requests) == (3 if available and not scheduled else 2)
     assert exposed == ([action.name] if available and not scheduled else [])
     assert web_queries == (["office lighting"] if web_search else [])
     assert "_candidate_entities" not in json.dumps([messages for _, messages in requests])
@@ -504,13 +498,62 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
                              if isinstance(message, ragent_module.conversation.ToolResultContent)]
         identities = next(mapping for mapping in stored_candidates if mapping)
         assert set(identities.values()) == {f"light.office_{n}" for n in range(4)}
-    detail = [m["content"] for m in requests[2][1] if m["role"] == "tool"][-1]
+    search_result = next(m["content"] for m in requests[1][1] if m["role"] == "tool"
+                         and m["tool_name"] == search.name and m["content"].get("available_tools") is not None)
+    assert "parameters" not in search_result["results"][0]
     if available and not scheduled:
-        assert detail["detail"]["name"] == action.name
-        assert "parameters" not in detail["detail"]  # exactly one copy in tools
-        assert schemas[2][action.name] == live_action.parameters
+        assert search_result["available_tools"] == [action.name]
+        assert schemas[1][action.name] == live_action.parameters
     else:
-        assert detail["status"] == "detail_error"
+        assert search_result["available_tools"] == []
+
+
+@pytest.mark.parametrize("excluded,maximum", [(False, 1), (True, 1), (False, 0)])
+def test_model_can_reissue_a_call_after_its_live_schema_is_exposed(excluded, maximum):
+    from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
+
+    live_tool = SimpleNamespace(name="vendor__Action", description="Run action", parameters={
+        "type": "object", "properties": {"level": {"type": "integer"}}, "required": ["level"],
+    })
+    api = RAGentAugmentedAPIInstance.__new__(RAGentAugmentedAPIInstance)
+    api.tools = [live_tool]
+    api.custom_serializer = None
+    api.translations = RAGentTranslations.default("en")
+    api.async_call_tool = AsyncMock(return_value={"success": True})
+    expected_recovery = bool(maximum) and not excluded
+    rounds = []
+
+    async def send(_config, messages, tools):
+        rounds.append([tool.name for tool in tools])
+        if len(rounds) == 1:
+            yield _tool_call(live_tool.name, {"level": 3})
+        elif len(rounds) == 2:
+            api.async_call_tool.assert_not_awaited()
+            assert ("schema for" in messages[-1]["content"]["error"]) == expected_recovery
+            if expected_recovery:
+                assert tools[0].parameters == live_tool.parameters
+                yield _tool_call(live_tool.name, {"level": 3})
+            else:
+                yield "The action is unavailable."
+        else:
+            yield "Done."
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        entry=SimpleNamespace(translations=RAGentTranslations.default("en"),
+                              llm_backend=SimpleNamespace(async_send_chat_request=send)),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 3, CONF_MAX_TOOLS_TO_EXTRACT: maximum,
+                         CONF_EXCLUDED_TOOLS: ["Action"] if excluded else []},
+    )
+    user_input = SimpleNamespace(text="Run the action", agent_id="agent", language="en", conversation_id="turn")
+    result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+        agent, api, user_input, [], SimpleNamespace(content=[]), HistoryManager({}),
+        [], user_input.text, ContinuityContext(),
+    ))
+
+    assert result.response.error_code is None
+    assert rounds[:2] == [[], [live_tool.name] if expected_recovery else []]
+    assert api.async_call_tool.await_count == int(expected_recovery)
 
 
 @pytest.mark.parametrize("selected_api", ["none", None])
@@ -651,7 +694,7 @@ def test_corrective_search_exposes_tools_only_when_explicitly_requested(availabl
         else:
             yield "Done."
             return
-        yield "```homeassistant\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```"
+        yield _tool_call(tool_name, arguments)
 
     agent = SimpleNamespace(
         hass=SimpleNamespace(),
@@ -730,10 +773,9 @@ def test_streaming_only_speaks_short_final_response_and_stores_each_message_once
         if requests <= tool_rounds:
             if commentary in {"before", "both"}:
                 yield "I will perform the action.\n"
-            yield "```home"
-            assert api.async_call_tool.await_count == (requests - 1) * int(exposed)
             arguments = {"note": "word " * argument_words} if argument_words else {}
-            yield "assistant\n" + json.dumps({"tool": "VendorAction", "arguments": arguments}) + "\n```"
+            yield _tool_call("VendorAction", arguments)
+            assert api.async_call_tool.await_count == (requests - 1) * int(exposed)
             if commentary in {"after", "both"}:
                 yield "\nThe action is complete."
         else:
@@ -843,7 +885,7 @@ def test_streaming_does_not_speak_intermediate_text_when_no_final_answer(outcome
         assert deltas == []
         if requests == 1:
             yield "I will perform the action.\n"
-            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield _tool_call("VendorAction", {})
             yield "\nThe action is complete."
         elif outcome == "backend_error":
             yield "Partial answer"
@@ -905,7 +947,7 @@ def test_long_answer_streams_after_word_limit_and_closes_on_failure(language, ou
         assert deltas == []
         if len(requests) == 1:
             yield "I will perform the action.\n"
-            yield '```homeassistant\n{"tool":"VendorAction","arguments":{}}\n```'
+            yield _tool_call("VendorAction", {})
             yield "\nFinished the tool call."
         else:
             assert tools
@@ -1020,7 +1062,7 @@ def test_device_action_respects_scope_when_model_omits_target(
         model_requests.append(list(messages))
         if len(model_requests) == 1 or (len(model_requests) == 2 and expected == "retry"):
             args = tool_args if len(model_requests) == 1 else {**tool_args, target_field: target_id}
-            yield f'```homeassistant\n{json.dumps({"tool": tool.name, "arguments": args})}\n```'
+            yield _tool_call(tool.name, args)
         else:
             yield "Which device?" if expected is None else "Done."
 

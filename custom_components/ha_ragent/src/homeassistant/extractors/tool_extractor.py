@@ -32,7 +32,8 @@ from custom_components.ha_ragent.src.models.embedding.tool_metadata import (
 )
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.schema_constraints import root_property_values
-from custom_components.ha_ragent.src.homeassistant.ragent_api import resolve_llm_api_id
+from custom_components.ha_ragent.src.homeassistant.helpers.power_targets import EXCLUSION_FIELDS, is_native_power_tool
+from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance, resolve_llm_api_id
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.src.translation import RAGentTranslations
@@ -282,11 +283,29 @@ class ToolExtractor:
             except Exception as err:
                 _logger.log_string(logging.WARNING, f"Could not extract metadata for tool {name}: {err}")
                 metadata = ToolMetadata()
+            translations = getattr(llm_api, "translations", None)
+            is_native_power_control_intent = (
+                isinstance(llm_api, RAGentAugmentedAPIInstance) and is_native_power_tool(tool)
+            )
+            if is_native_power_control_intent:
+                language = (getattr(getattr(llm_api, "llm_context", None), "language", None) or "").split("-", 1)[0].lower()
+                if language in RAGentTranslations.supported_languages():
+                    translations = RAGentTranslations(language)
             if isinstance(cls._unwrapped_tool(tool), getattr(llm, "IntentTool", ())):
-                parameters = cls._parameters_for_prompt(parameters, metadata, getattr(llm_api, "translations", None))
+                parameters = cls._parameters_for_prompt(parameters, metadata, translations)
+            description = getattr(tool, "description", "")
+            if is_native_power_control_intent and isinstance(translations, RAGentTranslations):
+                parameters = deepcopy(parameters)
+                properties = parameters.setdefault("properties", {})
+                for field in EXCLUSION_FIELDS:
+                    properties[field] = {"type": "array", "items": {"type": "string"},
+                                         "description": translations.get("Tool parameters", field)}
+                if "name" in properties:
+                    properties["name"]["description"] = translations.get("Tool parameters", "power_name")
+                description = translations.tool(cls._unwrapped_tool(tool).intent_type)
             result.append(LlmTool(
                 name=tool.name,
-                description=getattr(tool, "description", ""),
+                description=description,
                 parameters=parameters,
                 metadata=metadata,
             ))

@@ -1,5 +1,3 @@
-import re
-
 PLATFORMS = ("conversation",)
 CONFIG_FLOW_VERSION = 2
 
@@ -115,6 +113,7 @@ TRANSLATION_ERROR_SEARCH_QUERY_EMPTY = "search_query_empty"
 TRANSLATION_ERROR_SEARCH_QUERIES_TOO_MANY = "search_queries_too_many"
 TRANSLATION_ERROR_NO_SPEECH = "no_speech"
 TRANSLATION_ERROR_TOOL_NOT_EXPOSED = "tool_not_exposed"
+TRANSLATION_ERROR_TOOL_SCHEMA_AVAILABLE = "tool_schema_available"
 TRANSLATION_ERROR_TOOL_CALL_PREVIOUSLY_FAILED = "tool_call_previously_failed"
 TRANSLATION_ERROR_TOOL_CALL_ALREADY_EXECUTED = "tool_call_already_executed"
 TRANSLATION_ERROR_TOOL_CALLING_INACTIVE = "tool_calling_inactive"
@@ -276,10 +275,6 @@ CONF_TEMPERATURE = "rag_temperature"
 
 # Stream once visible response text exceeds this many whitespace-separated words.
 RAGENT_STREAMING_WORD_LIMIT = 20
-
-TOOL_START = "```homeassistant"
-TOOL_END = "```"
-TOOL_REGEX_PATTERN = re.compile(r"```homeassistant\s*(.*?)\s*```", re.DOTALL)
 
 DEVICE_ATTRIBUTES_TO_EXCLUDE = ["friendly_name", "persistent", "supported_features"]
 DEVICE_ATTRIBUTES_MAX_JSON_LENGTH = 100

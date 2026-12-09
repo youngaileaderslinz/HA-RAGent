@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import logging
 
 from custom_components.ha_ragent.src.homeassistant.helpers.tool_ranker import ToolRanker
@@ -15,6 +16,7 @@ from homeassistant.helpers import area_registry, entity_registry, floor_registry
 from custom_components.ha_ragent.src.homeassistant.tools.base_tool import RAGentTool
 
 from custom_components.ha_ragent.src.const import (
+    CONF_EXCLUDED_TOOLS,
     CONF_MIN_DEVICES_TO_EXTRACT,
     CONF_MAX_DEVICES_TO_EXTRACT,
     CONF_MIN_TOOLS_TO_EXTRACT,
@@ -23,12 +25,16 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_MAX_SEARCH_QUERY_CHARS,
     RAGENT_MAX_SEARCH_QUERIES,
     RAGENT_SEMANTIC_SEARCH_TOOL_NAME,
+    RETRIEVAL_METHOD_AUTOMATIC,
+    RETRIEVAL_METHOD_LEXICAL,
 )
 from custom_components.ha_ragent.src.models.embedding.device import Device
+from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.homeassistant.helpers.source_ranker import SourceRanker
 from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
 from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
+from custom_components.ha_ragent.src.homeassistant.helpers.device_ranker import DeviceRanker
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
 from custom_components.ha_ragent.src.models.retrieval.search_contract import SearchFilters, normalized, opaque_id
 from custom_components.ha_ragent.src.translation import RAGentTranslations
@@ -63,7 +69,8 @@ class RAGentSemanticSearchTool(RAGentTool):
             },
             probatio.Optional("search_queries", description=(
                 "Only missing device names or tool capabilities, at most four per call. "
-                "Split longer lists across calls; reuse values already provided. Capabilities align by position."
+                "Split longer lists across calls. Retry unreturned_queries in smaller batches. "
+                "Capabilities align by position."
             )
             ): probatio.All([str], probatio.Length(min=1, max=RAGENT_MAX_SEARCH_QUERIES)),
             probatio.Optional("capabilities", description=(
@@ -379,6 +386,34 @@ class RAGentSemanticSearchTool(RAGentTool):
             )
         return cache[key]
 
+    def _batched_device_embeddings(
+        self, entry: Any, subentry: Any, queries: list[str],
+    ) -> dict[str, QueryEmbedding]:
+        """Share one lazy embedding request across distinct unresolved queries."""
+        texts = list(dict.fromkeys(queries))
+        embed_batch = getattr(entry.embedder_backend, "async_embed_texts", None)
+        if len(texts) < 2 or not callable(embed_batch):
+            return {}
+        config = dict(subentry.data)
+        task: asyncio.Task[dict[str, list[float]]] | None = None
+
+        async def batch() -> dict[str, list[float]]:
+            try:
+                vectors = await embed_batch(config, texts)
+                return dict(zip(texts, vectors, strict=True))
+            except Exception as error:
+                _logger.log_string(logging.WARNING, f"Device search embedding batch failed: {error}")
+                return {}
+
+        async def embed(query: str) -> list[float]:
+            nonlocal task
+            if task is None:
+                task = asyncio.create_task(batch())
+            vectors = await task
+            return vectors.get(query) or await self._embed_query_for_subentry(entry, subentry, query)
+
+        return {query: QueryEmbedding(lambda query=query: embed(query)) for query in texts}
+
     def _device_search_query(
         self, model_search_query: str, fallback_query: str,
     ) -> str:
@@ -485,7 +520,7 @@ class RAGentSemanticSearchTool(RAGentTool):
         return SearchFilters.parse(values), ignored
 
     def result_context(self, result: dict) -> tuple[list[dict], list[str]]:
-        """Resolve device matches and selected tool details to trusted context."""
+        """Resolve search results to device context and callable tool names."""
         if result.get("status") not in ("ok", "same_as"):
             return [], []
         if "detail" in result:
@@ -496,7 +531,20 @@ class RAGentSemanticSearchTool(RAGentTool):
                 return ([record["data"]], []) if self._device_is_exposed(record["data"]["name"]) else ([], [])
             return [], [record["data"]["name"]]
         devices = [self._results[result_id]["data"] for result_id in self.history_candidate_entities(result)]
-        return devices, []
+        tool_names = []
+        candidates = result.get("results", [])
+        if not isinstance(candidates, list):
+            return devices, tool_names
+        for item in candidates:
+            result_id = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(result_id, str):
+                continue
+            record = self._results.get(result_id)
+            if record and record["type"] == "tool":
+                name = record["data"]["name"]
+                if result_id == self._result_id("tool", name):
+                    tool_names.append(name)
+        return devices, tool_names
 
     def history_candidate_entities(self, result: dict) -> dict[str, str]:
         """Resolve compact references to canonical device IDs for internal history."""
@@ -532,6 +580,85 @@ class RAGentSemanticSearchTool(RAGentTool):
             entry = entity_registry.async_get(self.hass).async_get(device.id)
             data["integration"] = entry.platform if entry else None
         return filters.matches(data)
+
+    def _exact_device_batches(
+        self, queries: list[str], catalog: list[Device], filters: SearchFilters,
+    ) -> list[list[Device] | None]:
+        """Resolve each exact query. Use None for names that still need ranking."""
+        batches = []
+        for query in queries:
+            name = normalized(query)
+            matches = [device for device in catalog if DeviceRanker.matches_exact_name(name, device)]
+            entity = next((device for device in matches if normalized(device.id) == name), None)
+            if entity is not None:
+                matches = [entity]
+            allowed = [device for device in matches if self._device_filter(filters, device)]
+            batches.append(allowed if matches and len(allowed) <= 1 else None)
+        return batches
+
+    async def _async_search_device_batches(
+        self, retriever: ConversationRetriever, queries: list[str], filters: SearchFilters,
+        minimum: int, maximum: int, mode: str, options: dict, failures: list[str],
+    ) -> list[list[Device]]:
+        """Combine local matches and ranked candidates within the configured range."""
+        cache = {}
+        predicate = (lambda device: self._device_filter(filters, device)) if filters.values else None
+
+        exact: list[list[Device] | None] = [None] * len(queries)
+        if mode == RETRIEVAL_METHOD_AUTOMATIC and len(queries) > 1:
+            catalog = await SourceRetriever.async_retrieve_catalog(
+                retriever.entry.vector_db_backend, DeviceEmbedding, options, f"devices_{retriever.subentry_id}",
+            )
+            exact = self._exact_device_batches(queries, catalog, filters)
+
+        batched = {}
+        if mode != RETRIEVAL_METHOD_LEXICAL:
+            unresolved = [query for query, matches in zip(queries, exact) if matches is None]
+            batched = self._batched_device_embeddings(retriever.entry, retriever.subentry, unresolved)
+
+        async def rank(query: str) -> tuple[list[Device], list[str]]:
+            embedding = batched.get(query) or self._shared_query_embedding(
+                cache, retriever.entry, retriever.subentry, query,
+            )
+            query_failures: list[str] = []
+            ranked = await retriever.async_retrieve_search_devices(
+                embedding, query, minimum=minimum, maximum=maximum, retrieval_method=mode,
+                predicate=predicate, failures=query_failures,
+            )
+            return [device for device in ranked if self._device_is_exposed(device.id)], query_failures
+
+        async with asyncio.TaskGroup() as group:
+            ranks = {
+                index: group.create_task(rank(query))
+                for index, (query, matches) in enumerate(zip(queries, exact)) if matches is None
+            }
+        batches: list[list[Device]] = []
+        for index, matches in enumerate(exact):
+            if matches is not None:
+                batches.append(matches)
+                continue
+            ranked, query_failures = ranks[index].result()
+            if query_failures:
+                failures.extend(query_failures)
+                return []
+            batches.append(ranked)
+
+        # A mixed batch can meet the minimum with its unresolved queries alone.
+        # Expand already resolved names only when the combined result needs more candidates.
+        found = {device.id for batch in batches for device in batch}
+        for index, (query, matches) in enumerate(zip(queries, exact)):
+            if len(found) >= minimum:
+                break
+            if not matches:
+                continue
+            ranked, query_failures = await rank(query)
+            if query_failures:
+                failures.extend(query_failures)
+                return []
+            extra = [device for device in ranked if device.id not in found][:minimum - len(found)]
+            batches[index] = [*matches, *extra]
+            found.update(device.id for device in extra)
+        return batches
 
     @staticmethod
     def _tool_filter(filters: SearchFilters, tool: LlmTool, devices: list[Device]) -> bool:
@@ -676,6 +803,7 @@ class RAGentSemanticSearchTool(RAGentTool):
                 **getattr(entry, "options", {}), **subentry.data,
             }
         mode = SourceRetriever.retrieval_method(options)
+        excluded_tools = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
 
         self._requested_capabilities = [capability for _, capability in pairs]
         key = opaque_id(self.entry_id, self.subentry_id, scope, mode, filters.values,
@@ -690,8 +818,12 @@ class RAGentSemanticSearchTool(RAGentTool):
                 )
                 for result_id in result_ids
             ):
-                return {"status": "same_as", "search_id": previous["search_id"], "result_ids": result_ids, **metadata}
+                repeated = {"status": "same_as", "search_id": previous["search_id"], "result_ids": result_ids, **metadata}
+                if "unreturned_queries" in previous:
+                    repeated["unreturned_queries"] = previous["unreturned_queries"]
+                return repeated
         device_batches, tool_batches = [], []
+        device_queries = []
         device_name_matches: set[str] = set()
         tool_name_matches: set[str] = set()
         capability_matches: set[str] = set()
@@ -701,11 +833,29 @@ class RAGentSemanticSearchTool(RAGentTool):
         for entry, subentry_id, subentry, min_devices, max_devices, min_tools, max_tools in searchable_entries:
             retriever = ConversationRetriever(self.hass, entry, self.entry_id, subentry_id, subentry)
             device_limit, tool_limit = max_devices, max_tools
+            if scope == "devices":
+                if max_devices <= 0:
+                    continue
+                queries = [query for query, _ in pairs]
+                batches = await self._async_search_device_batches(
+                    retriever, queries, filters, min_devices, max_devices, mode, options, failures,
+                )
+                if failures:
+                    return {"status": "retrieval_error", "error": failures[0], **metadata}
+                for query, devices in zip(queries, batches):
+                    exposed = [device for device in devices if self._device_is_exposed(device.id)]
+                    device_batches.append([self._device_candidate(device) for device in exposed])
+                    device_queries.append(query)
+                    name = normalized(query)
+                    device_name_matches.update(
+                        device.id for device in exposed if DeviceRanker.matches_exact_name(name, device)
+                    )
+                continue
+
             targets = [candidate for candidate in self._candidate_context
                        if isinstance(candidate.get("name"), str) and self._device_is_exposed(candidate["name"])]
             target_filters = {"area", "floor", "state", "integration", "device_type"} & filters.values.keys()
             if scope == "tools" and target_filters:
-                from custom_components.ha_ragent.src.models.embedding.device_embedding import DeviceEmbedding
                 catalog = await SourceRetriever.async_retrieve_catalog(
                     entry.vector_db_backend, DeviceEmbedding,
                     {**getattr(entry, "options", {}), **subentry.data}, f"devices_{subentry_id}", failures)
@@ -713,36 +863,19 @@ class RAGentSemanticSearchTool(RAGentTool):
                     return {"status": "retrieval_error", "error": failures[0], **metadata}
                 targets = [device for device in catalog if self._device_filter(filters, device)]
             for query, capability in pairs:
-                devices = targets
-                if scope == "devices" and max_devices > 0:
-                    devices = await retriever.async_retrieve_search_devices(
-                        self._shared_query_embedding(embedding_cache, entry, subentry, query),
-                        query, minimum=min_devices, maximum=max_devices, retrieval_method=mode,
-                        predicate=(lambda d: self._device_filter(filters, d)) if filters.values else None,
-                        failures=failures)
-                    if failures:
-                        return {"status": "retrieval_error", "error": failures[0], **metadata}
-                    exposed = [device for device in devices if self._device_is_exposed(device.id)]
-                    device_batches.append([self._device_candidate(device) for device in exposed])
-                    device_name_matches.update(
-                        device.id for device in exposed
-                        if any(
-                            normalized(query) == normalized(name)
-                            for name in (device.id, device.friendly_name, *(device.aliases or ())) if name
-                        )
-                    )
-                if scope == "tools" and max_tools > 0:
-                    tool_query = self._tool_search_query(query, devices, capability)
+                if max_tools > 0:
+                    tool_query = self._tool_search_query(query, targets, capability)
                     tool_embedding = self._shared_query_embedding(embedding_cache, entry, subentry, tool_query)
                     tools, scored, evidence = await retriever.async_retrieve_search_tools(
-                        tool_embedding, tool_query, devices=devices, maximum=max_tools,
+                        tool_embedding, tool_query, devices=targets, maximum=max_tools,
                         requested_capability=capability, retrieval_method=mode,
-                        predicate=(lambda t: self._tool_filter(filters, t, [d for d in devices if isinstance(d, Device)]))
+                        predicate=(lambda t: self._tool_filter(filters, t, [d for d in targets if isinstance(d, Device)]))
                         if filters.values else None, failures=failures)
                     if failures:
                         return {"status": "retrieval_error", "error": failures[0], **metadata}
                     _logger.log_payload("search.ranking", query=tool_query, vector=scored, evidence=evidence)
-                    exposed_tools = tools[:max_tools]
+                    exposed_tools = [tool for tool in tools if tool.name not in excluded_tools
+                                     and tool.name.rsplit("__", 1)[-1] not in excluded_tools][:max_tools]
                     tool_name_matches.update(
                         tool.name for tool in exposed_tools if normalized(query) == normalized(tool.name)
                     )
@@ -772,6 +905,14 @@ class RAGentSemanticSearchTool(RAGentTool):
         ]
         response = {"status": "ok" if results else "no_matches", "search_id": key, "mode": mode,
                     "results": results, **metadata}
+        if devices and len(device_queries) > 1:
+            returned = {device["name"] for device in devices}
+            unreturned_queries = [
+                query for query, batch in zip(device_queries, device_batches)
+                if batch and not any(candidate["name"] in returned for candidate in batch)
+            ]
+            if unreturned_queries:
+                response["unreturned_queries"] = unreturned_queries
         if not results and filters.values:
             response["filters"] = filters.values
         self._searches[key] = response

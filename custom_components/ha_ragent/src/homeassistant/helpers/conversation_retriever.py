@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from typing import Any
 
 from custom_components.ha_ragent.src.const import (
+    CONF_EXCLUDED_TOOLS,
     CONF_RETRIEVAL_METHOD,
     RETRIEVAL_METHOD_AUTOMATIC,
     RAGENT_PREFIXED_REQUIRED_TOOL_NAMES,
@@ -27,6 +29,8 @@ from custom_components.ha_ragent.src.models.embedding.tool_embedding import LlmT
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
+from custom_components.ha_ragent.src.translation import RAGentTranslations
+from custom_components.ha_ragent.src.utils import get_setting_value
 
 _logger = BaseLogger(__name__)
 
@@ -245,9 +249,12 @@ class ConversationRetriever:
             _logger.log_string(logging.ERROR, f"Error retrieving tools from vector DB: {err}")
             return required_tools
 
-        required = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES)
-        scored = [result for result in scored if result.item.name not in required]
-        lexical = [tool for tool in lexical if tool.name not in required]
+        excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
+        omitted_names = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES) | excluded
+        scored = [result for result in scored if result.item.name not in omitted_names
+                  and (not excluded or result.item.name.rsplit("__", 1)[-1] not in excluded)]
+        lexical = [tool for tool in lexical if tool.name not in omitted_names
+                   and (not excluded or tool.name.rsplit("__", 1)[-1] not in excluded)]
         # Startup discovery can include tools (notably satellite timers) that
         # are unavailable to this conversation's live API. Never advertise them
         # merely because an old embedding exists.
@@ -256,6 +263,25 @@ class ConversationRetriever:
             live_names = {tool.name for tool in live_tools}
             scored = [result for result in scored if result.item.name in live_names]
             lexical = [tool for tool in lexical if tool.name in live_names]
+        language = getattr(getattr(llm_api, "llm_context", None), "language", None)
+        if lexical and language and retrieval_method == RETRIEVAL_METHOD_AUTOMATIC and isinstance(live_tools, (list, tuple)):
+            translations = RAGentTranslations(language)
+            if translations.language != "en":
+                from custom_components.ha_ragent.src.homeassistant.ragent_api import tool_translation_key
+
+                # The vector index stays shared. Use localized lexical evidence
+                # when the live tool owns a bundled translation.
+                descriptions = {
+                    tool.name: translations.get("Tools", key)
+                    for tool in live_tools
+                    if (key := tool_translation_key(tool))
+                }
+                if descriptions:
+                    lexical = [
+                        replace(tool, description=description)
+                        if (description := descriptions.get(tool.name)) and description != tool.description else tool
+                        for tool in lexical
+                    ]
 
         def live_selection(tools: list[LlmTool]) -> list[LlmTool]:
             if not isinstance(live_tools, (list, tuple)):

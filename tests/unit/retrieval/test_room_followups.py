@@ -91,6 +91,16 @@ def test_room_clarification_resolves_a_previously_named_type_without_an_action()
     ) == [target]
 
 
+def test_room_clarification_narrows_a_shared_area_alias():
+    first = device("fan.first", "Bedroom 1 Fan", "Bedroom 1", "fan", area_aliases=("bedroom",))
+    second = device("fan.second", "Bedroom 2 Fan", "Bedroom 2", "fan", area_aliases=("bedroom",))
+    third = device("light.third", "Bedroom 3 Ceiling Light", "Bedroom 3", area_aliases=("bedroom",))
+    assert DeviceRanker.room_followup_candidates(
+        "Bedroom 2", [first, second, third], [], {"bedroom 2"},
+        ["Start a fan in a bedroom. Ask which room first."],
+    ) == [second]
+
+
 def test_room_overlap_does_not_make_a_fan_an_explicit_temperature_target():
     fan = device("fan.first", "Bedroom 1 Fan", "Bedroom 1", "fan", aliases=("Fan",))
     assert DeviceRanker.device_target_score(

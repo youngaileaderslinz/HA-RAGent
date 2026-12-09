@@ -29,6 +29,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, fl
 from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
 from custom_components.ha_ragent.src.homeassistant.helpers.assistant_stream import AssistantStream
 from custom_components.ha_ragent.src.homeassistant.helpers.message_helper import MessageHelper
+from custom_components.ha_ragent.src.homeassistant.helpers.power_targets import is_native_power_tool
 from custom_components.ha_ragent.src.homeassistant.helpers.tool_helper import ToolHelper
 from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
 from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
@@ -52,6 +53,7 @@ from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 from custom_components.ha_ragent.src.const import (
     CONF_MIN_DEVICES_TO_EXTRACT,
+    CONF_EXCLUDED_TOOLS,
     CONF_MAX_DEVICES_TO_EXTRACT,
     CONF_MIN_TOOLS_TO_EXTRACT,
     CONF_MAX_TOOLS_TO_EXTRACT,
@@ -71,6 +73,7 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_SCHEDULED_REQUEST_PREFIX,
     RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES,
     RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
+    RAGENT_PREFIXED_REQUIRED_TOOL_NAMES,
     RAGENT_WEB_SEARCH_TOOL_NAME,
     RETRIEVAL_METHOD_LEXICAL,
     TRACE,
@@ -95,6 +98,7 @@ from custom_components.ha_ragent.src.const import (
     TRANSLATION_ERROR_TEMPLATE,
     TRANSLATION_ERROR_UNEXPECTED,
     TRANSLATION_ERROR_TOOL_NOT_EXPOSED,
+    TRANSLATION_ERROR_TOOL_SCHEMA_AVAILABLE,
     TRANSLATION_ERROR_TOOL_CALL_PREVIOUSLY_FAILED,
     TRANSLATION_ERROR_TOOL_CALL_ALREADY_EXECUTED,
     TRANSLATION_ERROR_TOOL_CALLING_INACTIVE,
@@ -333,6 +337,17 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         max_tool_call_iterations = get_setting_value(CONF_MAX_TOOL_CALL_ITERATIONS, self.runtime_options)
         tool_helper = ToolHelper(self.hass, tool_list)
         exposed_tool_names = {tool.name for tool in tool_list}
+        recoverable_tool_names: set[str] = set()
+        recovery_budget = 0
+        if isinstance(llm_api, RAGentAugmentedAPIInstance):
+            recovery_budget = int(get_setting_value(CONF_MAX_TOOLS_TO_EXTRACT, self.runtime_options))
+            excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, self.runtime_options) or ()) | {"GetLiveContext"}
+            if scheduled_request:
+                excluded.update(RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES)
+            recoverable_tool_names = {
+                tool.name for tool in llm_api.tools
+                if tool.name not in excluded and tool.name.rsplit("__", 1)[-1] not in excluded
+            }
         web_search_available = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME] in exposed_tool_names
         supports_speech_stream = hasattr(chat_log, "async_add_delta_content_stream")
 
@@ -378,6 +393,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
             tool_calls_in_iteration = []
             executed_signatures_in_iteration: set[str] = set()
+            pending_tools: dict[str, LlmTool] = {}
             search_loop_blocked = False
             iteration_progress = False
             try:
@@ -432,7 +448,9 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 assistant_content = response_stream.response
                 timing_logger.log_timed_string(logging.DEBUG, f"LLM iteration {idx + 1} completed")
 
-                tool_calls_in_iteration = [] if final_response_only else tool_helper.parse_tool_calls(assistant_content)
+                tool_calls_in_iteration = (
+                    [] if final_response_only else tool_helper.parse_tool_calls(response_stream.tool_calls)
+                )
                 tool_calls_in_iteration = [
                     tool_helper.normalize_exposed_tool_call(call, exposed_tool_names) or call
                     for call in tool_calls_in_iteration
@@ -470,6 +488,26 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     timing_logger.log_timed_string(logging.DEBUG, f"Processing tool call: {call_signature}")
 
                     if tool_name not in exposed_tool_names:
+                        # The model identified a live tool. Advertise its schema
+                        # for the next round and require a fresh, validated call.
+                        pending_name = None
+                        if recovery_budget > 0 and idx + 1 < max_tool_call_iterations:
+                            pending_name = ToolHelper.resolve_exposed_tool_name(tool_name, recoverable_tool_names)
+                            if pending_name and pending_name not in pending_tools:
+                                recovered = ToolExtractor.tools_from_api(llm_api, [pending_name])
+                                if recovered:
+                                    pending_tools[pending_name] = recovered[0]
+                                    recovery_budget -= 1
+                        if pending_name in pending_tools:
+                            history_manager.append_message(MessageHelper.create_tool_failure_message(
+                                agent_id=user_input.agent_id,
+                                tool_call_id=tool_call.id,
+                                tool_name=tool_name,
+                                error=ValueError(self.entry.translations.error(
+                                    TRANSLATION_ERROR_TOOL_SCHEMA_AVAILABLE, tool_name=pending_name,
+                                )),
+                            ))
+                            continue
                         search_loop_blocked = search_loop_blocked or (
                             is_search_tool and call_signature in failed_signatures
                         )
@@ -584,7 +622,10 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                         exposed_tool_names.update(tool.name for tool in added_tools)
                                         tool_helper = ToolHelper(self.hass, tool_list)
                                     if selected_names:
-                                        if not all(name in exposed_tool_names for name in selected_names):
+                                        available_tools = [name for name in selected_names if name in exposed_tool_names]
+                                        if "detail" not in parsed_tool_result:
+                                            parsed_tool_result = {**parsed_tool_result, "available_tools": available_tools}
+                                        elif not available_tools:
                                             parsed_tool_result = {"status": "detail_error", "error": "Selected tool is not callable for this request"}
                                         else:
                                             # The live schema is already in the tool list.
@@ -662,6 +703,13 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 intent_response = intent.IntentResponse(language=user_input.language)
                 intent_response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, self.entry.translations.error(TRANSLATION_ERROR_BACKEND))
                 return ConversationResult(response=intent_response, conversation_id=user_input.conversation_id)
+
+            if pending_tools:
+                added = [tool for name, tool in pending_tools.items() if name not in exposed_tool_names]
+                tool_list = [*tool_list, *added]
+                exposed_tool_names.update(pending_tools)
+                tool_helper = ToolHelper(self.hass, tool_list)
+                iteration_progress = True
 
             history_manager.persist_chat_history(chat_log)
 
@@ -834,6 +882,22 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 retrieved_memories = memory_task.result() if memory_task else []
                 retrieved_devices = device_task.result() if device_task else []
                 retrieved_tools = tool_task.result() if tool_task else []
+                if (isinstance(llm_api, RAGentAugmentedAPIInstance) and max_tools >= 2
+                        and retriever.follow_up_devices and not continuity.latest_target_groups):
+                    # A room-only reply can identify a target without restating
+                    # the action. Keep both power directions available for it.
+                    domains = {domain for device in retriever.follow_up_devices for domain in device.domain or ()}
+                    if any(self.hass.services.has_service(domain, "turn_on")
+                           or self.hass.services.has_service(domain, "turn_off") for domain in domains):
+                        excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, self.runtime_options) or ())
+                        power = ToolExtractor.tools_from_api(llm_api, [
+                            tool.name for tool in llm_api.tools if is_native_power_tool(tool)
+                            and tool.name not in excluded and tool.name.rsplit("__", 1)[-1] not in excluded
+                        ])
+                        required = [tool for tool in retrieved_tools if tool.name in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES]
+                        optional = {tool.name: tool for tool in [*power, *retrieved_tools]
+                                    if tool.name not in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES}
+                        retrieved_tools = [*required, *list(optional.values())[:int(max_tools)]]
                 retrieved_tools = self._exclude_prohibited_scheduled_request_tools(retrieved_tools, is_scheduled_request)
 
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Retrieval completed")

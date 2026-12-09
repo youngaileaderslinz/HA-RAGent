@@ -5,7 +5,8 @@ import pytest
 from custom_components.ha_ragent.src.homeassistant.helpers.assistant_stream import AssistantStream
 
 
-TOOL_CALL = '```homeassistant\n{"tool":"HassTurnOn","arguments":{"name":"light.desk"}}\n```'
+TOOL_CALL = {"function": {"name": "HassTurnOn", "arguments": {"name": "light.desk"}}}
+FENCED_TEXT = '```homeassistant\n{"tool":"HassTurnOn","arguments":{"name":"light.desk"}}\n```'
 
 
 async def collect(chunks, *, omit_links=False):
@@ -16,16 +17,16 @@ async def collect(chunks, *, omit_links=False):
     stream = AssistantStream(source(), omit_links=omit_links)
     deltas = [delta async for delta in stream.async_deltas()]
     assert stream.content == "".join(delta["content"] for delta in deltas)
+    assert stream.tool_calls == [chunk for chunk in chunks if not isinstance(chunk, str)]
     return stream.response, deltas
 
 
-@pytest.mark.parametrize("split", range(len(TOOL_CALL) + 1))
-def test_split_tool_markup_is_hidden_and_original_call_is_retained(split):
+def test_structured_tool_call_is_collected_without_becoming_speech():
     response, deltas = asyncio.run(collect([
-        "  Please wait.\n", TOOL_CALL[:split], TOOL_CALL[split:], "\nDone.  ",
+        "  Please wait.\n", TOOL_CALL, "\nDone.  ",
     ]))
 
-    assert response == "  Please wait.\n" + TOOL_CALL + "\nDone.  "
+    assert response == "  Please wait.\n\nDone.  "
     assert "".join(delta["content"] for delta in deltas) == "Please wait.\n\nDone."
     assert deltas[0]["role"] == "assistant"
     assert all(set(delta) == {"content"} for delta in deltas[1:])
@@ -36,18 +37,16 @@ def test_split_tool_markup_is_hidden_and_original_call_is_retained(split):
     (["The light", " is on."], "The light is on."),
     (list("  A word at a time.  "), "A word at a time."),
     ([TOOL_CALL], ""),
-    (list(TOOL_CALL), ""),
     ([TOOL_CALL, TOOL_CALL, "Done."], "Done."),
     (["  \n", " \t"], ""),
     (["Use `", "name", "`"], "Use `name`"),
     (["```json\n", '{"name":"light.desk"}', "\n```"], '```json\n{"name":"light.desk"}\n```'),
-    (["Text", "```homeassistant\n", '{"tool":"incomplete'], "Text"),
-    (["Text", "```homeassist"], "Text"),
+    (list(FENCED_TEXT), FENCED_TEXT),
 ])
 def test_stream_keeps_speech_and_ordinary_markdown(chunks, expected):
     response, deltas = asyncio.run(collect(chunks))
 
-    assert response == "".join(chunks)
+    assert response == "".join(chunk for chunk in chunks if isinstance(chunk, str))
     assert "".join(delta["content"] for delta in deltas) == expected
 
 
@@ -74,10 +73,10 @@ def test_first_delta_arrives_before_generation_finishes():
     asyncio.run(check())
 
 
-def test_stream_failure_propagates_without_exposing_partial_tool_arguments():
+def test_stream_failure_propagates_without_exposing_tool_arguments():
     async def check():
         async def source():
-            yield "```homeassistant\n{\"tool\":"
+            yield TOOL_CALL
             raise ConnectionError("stream lost")
 
         stream = AssistantStream(source())
@@ -86,7 +85,8 @@ def test_stream_failure_propagates_without_exposing_partial_tool_arguments():
             async for delta in stream.async_deltas():
                 deltas.append(delta)
         assert deltas == []
-        assert stream.response == "```homeassistant\n{\"tool\":"
+        assert stream.response == ""
+        assert stream.tool_calls == [TOOL_CALL]
 
     asyncio.run(check())
 
@@ -114,7 +114,6 @@ def test_web_links_never_reach_streamed_speech_even_when_split_across_chunks(spl
     ("[Retailer](https://shop.example/ram", "Retailer"),
     ("Use [32GB] with DDR5.", "Use [32GB] with DDR5."),
     ("32GB: €125.50\nhttps://shop.example/32gb\n64GB: €240.00", "32GB: €125.50\n\n64GB: €240.00"),
-    (TOOL_CALL + "32GB: €125.50.", "32GB: €125.50."),
 ])
 def test_link_filter_handles_character_streams_without_changing_prices_or_tool_data(text, expected):
     response, deltas = asyncio.run(collect(list(text), omit_links=True))

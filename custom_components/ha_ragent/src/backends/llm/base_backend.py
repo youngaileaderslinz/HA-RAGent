@@ -18,7 +18,7 @@ from custom_components.ha_ragent.src.const import (
 )
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.model_info import ModelInfo
-from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage
+from custom_components.ha_ragent.src.models.chat.chat_message import ChatMessage, ChatStreamChunk
 
 class ALlmBaseBackend(ABC):
     _default_timeout = aiohttp.ClientTimeout(total=HTTP_REQUEST_TIMEOUT)
@@ -167,5 +167,5 @@ class ALlmBaseBackend(ABC):
         raise NotImplementedError()
     
     @abstractmethod
-    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[str, None]:
+    async def async_send_chat_request(self, config_subentry: dict, messages: List[ChatMessage], tools: List[LlmTool], **kwargs) -> AsyncGenerator[ChatStreamChunk, None]:
         raise NotImplementedError()

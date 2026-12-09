@@ -20,6 +20,7 @@ from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
 from custom_components.ha_ragent.src.models.retrieval.confidence_assessment import ConfidenceAssessment
 from custom_components.ha_ragent.src.models.retrieval.lexical_index import lexical_index
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
+from custom_components.ha_ragent.src.models.retrieval.search_contract import normalized
 
 T = TypeVar("T")
 
@@ -28,6 +29,19 @@ _logger = BaseLogger(__name__)
 
 class DeviceRanker:
     """Device identity, location, confidence, and candidate selection."""
+
+    @staticmethod
+    def matches_exact_name(query: str, device: Any) -> bool:
+        """Match one complete query to an entity ID, friendly name or alias."""
+        aliases = device.aliases or ()
+        if isinstance(aliases, str):
+            aliases = (aliases,)
+        name = normalized(device.friendly_name or "")
+        domain = " " + device.id.partition(".")[0]
+        base_name = name.removesuffix(domain)
+        return query in (normalized(device.id), name, base_name) or any(
+            query == normalized(alias) for alias in aliases if alias
+        )
 
     @staticmethod
     def text_parts(device: Any) -> tuple[object, ...]:
@@ -154,6 +168,12 @@ class DeviceRanker:
         # Walk newest first; ambiguity in that type must not revive an old one.
         for request in reversed(requests):
             requested_areas = cls.requested_areas(request, catalog.values())
+            if not templates and len(requested_areas) > 1:
+                # The answer to a clarification can narrow a prior room alias
+                # shared by several areas, including areas without this device.
+                clarified_areas = requested_areas & areas
+                if len(clarified_areas) == 1:
+                    requested_areas = clarified_areas
             text = f" {SourceRanker.normalize(request)} "
             for location in sorted((SourceRanker.normalize(value) for value in locations), key=len, reverse=True):
                 text = text.replace(f" {location} ", " ")

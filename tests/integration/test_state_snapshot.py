@@ -4,7 +4,6 @@ import asyncio
 from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -45,9 +44,7 @@ def test_state_snapshot_changes_only_on_the_next_user_request(monkeypatch, tmp_p
         async def send(_config, messages, _tools):
             requests.append(deepcopy(messages))
             if len(requests) == 1:
-                yield "```homeassistant\n" + json.dumps({
-                    "tool": action.name, "arguments": {"name": device.id},
-                }) + "\n```"
+                yield {"function": {"name": action.name, "arguments": {"name": device.id}}}
             else:
                 assert hass.states.get(device.id).state == "on"
                 yield "The desk light is on."

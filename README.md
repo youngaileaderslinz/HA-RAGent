@@ -26,7 +26,7 @@ New AI RAGent entries use the current translated **Rule Prompt** and **State Pro
 
 ### OpenAI-compatible backends
 
-OpenAI-compatible backends have been tested only with **llama.cpp**. Compatibility with other providers is not guaranteed. Test your chosen backend before using it in production.
+OpenAI-compatible backends have been tested only with **llama.cpp** and **Strata**. Compatibility with other providers is not guaranteed. Test your chosen backend before using it in production.
 
 ## Installation
 
@@ -203,7 +203,7 @@ Only mapped fields are included. Empty fields and nested null values are omitted
 
 ### Response time
 
-Responses are buffered until their text exceeds `RAGENT_STREAMING_WORD_LIMIT` (20 words by default, in `src/const.py`), then stream to clients that support it. Shorter responses wait until generation finishes and are spoken only if they contain no tool calls. Tool-call markup is filtered from speech. This uses the existing model requests without an extra final-answer request.
+Responses are buffered until their text exceeds `RAGENT_STREAMING_WORD_LIMIT` (20 words by default, in `src/const.py`), then stream to clients that support it. Shorter responses wait until generation finishes and are spoken only if they contain no tool calls.
 
 For smaller local models, keep prompts short and limit retrieved context. **Split** layout keeps stable rules before history to help prompt-cache reuse. Changing the tool set can still require prompt reprocessing. Total response time also includes tool calls and the final model reply.
 
