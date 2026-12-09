@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import shutil
 import subprocess
 import sys
@@ -75,18 +74,19 @@ def run_tests_in_container(suite: str, arguments: list[str]) -> None:
     )
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run unit/integration suites in Docker or API system scenarios on the host.")
-    parser.add_argument("suite", nargs="?", default="unit", choices=("unit", "integration", "system", "all"))
-    options, arguments = parser.parse_known_args()
-    if options.suite in {"unit", "integration", "all"}:
+    arguments = sys.argv[1:]
+    suite = "system"
+    if arguments and arguments[0] in {"unit", "integration", "system", "all"}:
+        suite = arguments.pop(0)
+    if suite in {"unit", "integration", "all"}:
         verify_container_is_running()
         setup_environment()
         ensure_pytest_is_available()
-        suites = ("unit", "integration") if options.suite == "all" else (options.suite,)
-        for suite in suites:
-            run_tests_in_container(suite, arguments)
-    if options.suite in {"system", "all"}:
-        system_arguments = arguments if options.suite == "system" else []
+        suites = ("unit", "integration") if suite == "all" else (suite,)
+        for pytest_suite in suites:
+            run_tests_in_container(pytest_suite, arguments)
+    if suite in {"system", "all"}:
+        system_arguments = arguments if suite == "system" else []
         run(sys.executable, str(HOST_TESTS_PATH / "system" / "run_scenarios.py"), *system_arguments)
 
 

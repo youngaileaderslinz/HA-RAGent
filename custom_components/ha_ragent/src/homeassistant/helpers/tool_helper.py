@@ -369,7 +369,10 @@ class ToolHelper:
             args.pop("name", None)
             args["entity_id"] = original_name
             return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
-        if friendly_name is not None:
+        if "exclude_areas" in properties:
+            if not args.get("name") and original_name:
+                args["name"] = original_name
+        elif friendly_name is not None:
             args["name"] = friendly_name
         return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
 
@@ -432,6 +435,8 @@ class ToolHelper:
         if not requested and (targets_entity_id or args.get("friendly_name")):
             requested = args.get("original_name")
         if not self._target_values(requested):
+            if any(field in properties and args.get(field) for field in ("exclude_areas", "exclude_entities")):
+                return self._copy_tool_input(tool_call, tool_call.tool_name, args)
             mentioned = self._mentioned_entity_ids(request_text, candidates)
             if mentioned:
                 raise ValueError(
@@ -457,6 +462,9 @@ class ToolHelper:
                     args.pop("original_name", None)
                     args.pop("friendly_name", None)
                 args["entity_id"] = match["name"]
+            elif "exclude_areas" in properties:
+                args.pop("friendly_name", None)
+                args["name"] = match["name"]
             else:
                 args["name"] = match.get("friendly_name") or match["name"]
             if metadata and metadata.is_domain_aware and "domain" not in args:

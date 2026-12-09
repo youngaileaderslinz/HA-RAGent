@@ -24,6 +24,7 @@ from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAG
 from custom_components.ha_ragent.src.homeassistant.tools.forget_fact import RAGentForgetTool
 from custom_components.ha_ragent.src.homeassistant.tools.remember_fact import RAGentRememberTool
 from custom_components.ha_ragent.src.homeassistant.tools.web_search import RAGentWebSearchTool
+from custom_components.ha_ragent.src.homeassistant.helpers.power_targets import async_call_power_tool, is_native_power_tool
 
 
 def resolve_llm_api_id(api_id: str) -> str:
@@ -254,6 +255,9 @@ class RAGentAugmentedAPIInstance(llm.APIInstance):
             if tool_input.tool_name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGentWebSearchTool.name]:
                 raise HomeAssistantError("Web search is not available for this agent.")
 
+        tool = next((tool for tool in self.tools if tool.name == tool_input.tool_name), None)
+        if is_native_power_tool(tool):
+            return await async_call_power_tool(self.hass, self.llm_context, tool_input, self._wrapped_api.async_call_tool)
         return await self._wrapped_api.async_call_tool(tool_input)
 
 class RAGentLLMAPI(llm.API):
