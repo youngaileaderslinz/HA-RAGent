@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+from socket import EAI_AGAIN, gaierror
 import sys
 import time
 from urllib.error import HTTPError, URLError
@@ -31,6 +32,12 @@ class ApiError(RuntimeError):
 
 
 DEFAULT_ENV_FILE = HERE.parents[1] / ".env"
+DEFAULT_BACKEND = "ollama"
+BACKEND_AGENT_SETTINGS = {
+    "ollama": "HA_AGENT_ID_OLLAMA",
+    "openai_compatible": "HA_AGENT_ID_OPENAI_COMPATIBLE",
+}
+RETRYABLE_READ_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -53,7 +60,7 @@ def read_env_file(path: Path) -> dict[str, str]:
         key = key.strip()
         if not separator or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
             raise ValueError(f"Invalid environment setting at {path}:{number}")
-        if key not in {"HA_URL", "HA_AGENT_ID", "HA_TOKEN"}:
+        if key not in {"HA_URL", "HA_AGENT_ID", "HA_TOKEN", *BACKEND_AGENT_SETTINGS.values()}:
             continue
         try:
             parts = shlex.split(value, comments=True, posix=True)
@@ -71,35 +78,55 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class HomeAssistantAPI:
-    def __init__(self, base_url: str, token: str, timeout: float = 480):
+    def __init__(self, base_url: str, token: str, timeout: float = 480, retries: int = 0):
         parsed = urlparse(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("HA_URL must be an HTTP(S) URL without embedded credentials")
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.retries = retries
+        self.retry_events: list[dict] = []
         self.opener = build_opener(NoRedirect())
 
-    def request(self, method: str, path: str, data=None):
+    def request(self, method: str, path: str, data=None, *, read_only=False):
         payload = None if data is None else json.dumps(data).encode("utf-8")
         request = Request(self.base_url + path, data=payload, method=method, headers={
             "Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
         })
-        try:
-            with self.opener.open(request, timeout=self.timeout) as response:
-                return json.load(response)
-        except HTTPError as error:
-            # Do not echo request headers or provider error pages into reports.
-            raise ApiError(f"{method} {path}: HTTP {error.code}") from None
-        except (URLError, HTTPException, TimeoutError, OSError, ValueError) as error:
-            raise ApiError(f"{method} {path}: {type(error).__name__}") from None
+        read_only = read_only or method == "GET"
+        for attempt in range(self.retries + 1):
+            try:
+                with self.opener.open(request, timeout=self.timeout) as response:
+                    return json.load(response)
+            except HTTPError as error:
+                # Keep response bodies and request headers out of the report.
+                failure = f"{method} {path}: HTTP {error.code}"
+                retryable = read_only and error.code in RETRYABLE_READ_STATUSES
+                error.close()
+            except (URLError, HTTPException, OSError, ValueError) as error:
+                failure = f"{method} {path}: {type(error).__name__}"
+                cause = error.reason if isinstance(error, URLError) else error
+                # A refused connection or temporary DNS failure precedes request delivery.
+                retryable = isinstance(cause, ConnectionRefusedError) or (
+                    isinstance(cause, gaierror) and cause.errno == EAI_AGAIN
+                )
+                if read_only:
+                    retryable |= isinstance(cause, (TimeoutError, ConnectionError, HTTPException))
+            if attempt == self.retries or not retryable:
+                raise ApiError(failure) from None
+            delay = 2 ** min(attempt, 3)
+            self.retry_events.append({"request": f"{method} {path}", "error": failure,
+                                      "attempt": attempt + 1, "delay_seconds": delay})
+            print(f"  {failure}. Retrying in {delay}s.", flush=True)
+            time.sleep(delay)
 
     def states(self):
         return self.request("GET", "/api/states")
 
-    def service(self, domain, service, data, *, response=False):
+    def service(self, domain, service, data, *, response=False, read_only=False):
         suffix = "?return_response" if response else ""
-        return self.request("POST", f"/api/services/{domain}/{service}{suffix}", data)
+        return self.request("POST", f"/api/services/{domain}/{service}{suffix}", data, read_only=read_only)
 
     def converse(self, agent_id, text, language="en", conversation_id=None):
         data = {"agent_id": agent_id, "text": text, "language": language}
@@ -108,10 +135,10 @@ class HomeAssistantAPI:
         return self.request("POST", "/api/conversation/process", data)
 
     def template(self, expression):
-        return self.request("POST", "/api/template", {"template": "{{ " + expression + " | tojson }}"})
+        return self.request("POST", "/api/template", {"template": "{{ " + expression + " | tojson }}"}, read_only=True)
 
     def export_memories(self, agent_id):
-        result = self.service("ha_ragent", "export_memories", {"entity_id": agent_id}, response=True)
+        result = self.service("ha_ragent", "export_memories", {"entity_id": agent_id}, response=True, read_only=True)
         payload = result["service_response"]["json"]
         return json.loads(payload) if isinstance(payload, str) else payload
 
@@ -285,8 +312,10 @@ def run_scenario(api, scenario: Scenario, fixture, entities, agent_id, state_tim
             started = time.monotonic()
             turn = {"step": index, "text": step.text, "request_conversation_id": conversation_id, "errors": []}
             result["turns"].append(turn)
-            response = api.converse(agent_id, step.text, scenario.language, conversation_id)
-            turn["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            try:
+                response = api.converse(agent_id, step.text, scenario.language, conversation_id)
+            finally:
+                turn["elapsed_seconds"] = round(time.monotonic() - started, 3)
             turn["response"] = response
             conversation_id = response.get("conversation_id")
             if not conversation_id:
@@ -348,22 +377,32 @@ def run_scenario(api, scenario: Scenario, fixture, entities, agent_id, state_tim
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="Use tests/run_tests.py unit or integration for the Docker pytest suites.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE, help="Configuration file (default: repository .env)")
     parser.add_argument("--url", help="Home Assistant URL; overrides HA_URL")
-    parser.add_argument("--agent", help="RAGent conversation entity ID; overrides HA_AGENT_ID")
+    parser.add_argument("--backend", choices=BACKEND_AGENT_SETTINGS, default=DEFAULT_BACKEND,
+                        help="Select one configured LLM backend for every scenario (default: ollama)")
+    parser.add_argument("--agent", help="Override the selected backend's conversation entity ID")
     parser.add_argument("--case", action="append", default=[], help="Case ID or glob, repeatable (e.g. C*)")
     parser.add_argument("--language", choices=("en", "de", "all"), default="all", help="Run paired languages or select one (default: all)")
     parser.add_argument("--list", action="store_true", help="List selected scenarios without connecting")
     parser.add_argument("--show-prompts", action="store_true", help="List copyable prompts and timing without connecting")
-    parser.add_argument("--timeout", type=float, default=480, help="HTTP timeout in seconds, including model cold start; requests are never replayed")
+    parser.add_argument("--timeout", type=float, default=480, help="HTTP timeout in seconds, including model cold start")
+    parser.add_argument("--retries", type=int, default=2, help="Extra attempts for transient read or pre-connection errors (default: 2)")
     parser.add_argument("--state-timeout", type=float, default=15, help="Wait for final device states, including cover movement")
     parser.add_argument("--report", type=Path, default=HERE / "results/latest.json")
     args = parser.parse_args(argv)
     try:
         settings = read_env_file(args.env_file)
         args.url = args.url or os.environ.get("HA_URL") or settings.get("HA_URL") or "http://localhost:8123"
-        args.agent = args.agent or os.environ.get("HA_AGENT_ID") or settings.get("HA_AGENT_ID")
+        agent_setting = BACKEND_AGENT_SETTINGS[args.backend]
+        for source in (os.environ, settings):
+            if args.agent:
+                break
+            args.agent = source.get(agent_setting)
+            if not args.agent and args.backend == DEFAULT_BACKEND:
+                args.agent = source.get("HA_AGENT_ID")
         fixture = load_fixture()
         scenarios = load_scenarios()
         validate_scenarios(scenarios, fixture)
@@ -387,13 +426,15 @@ def main(argv=None):
                         print(f"  {index}. {step.text}")
             return 0
         if not args.agent or not args.agent.startswith("conversation."):
-            parser.error("Set HA_AGENT_ID in .env or the environment, or pass --agent")
+            parser.error(f"Set {agent_setting} to the {args.backend} conversation entity ID, or pass --agent")
         if args.timeout <= 0 or args.state_timeout < 0:
             parser.error("Timeout must be positive; state timeout must be nonnegative")
+        if args.retries < 0:
+            parser.error("Retries must be nonnegative")
         token = os.environ.get("HA_TOKEN") or settings.get("HA_TOKEN")
         if not token:
             parser.error(f"Set HA_TOKEN in {args.env_file} or the environment to a Home Assistant long-lived access token")
-        api = HomeAssistantAPI(args.url, token, args.timeout)
+        api = HomeAssistantAPI(args.url, token, args.timeout, args.retries)
         states = api.states()
         agent = next((state for state in states if state["entity_id"] == args.agent), None)
         ragent_ids = api.template("integration_entities('ha_ragent') | list")
@@ -405,7 +446,8 @@ def main(argv=None):
             raise ValueError("No development fixture entities were found in Virtual Components")
         config = api.request("GET", "/api/config")
         report = {"started_at": datetime.now(timezone.utc).isoformat(), "url": args.url,
-                  "agent_id": args.agent, "ha_version": config.get("version"),
+                  "backend": args.backend, "agent_id": args.agent, "ha_version": config.get("version"),
+                  "retries": api.retry_events,
                   "missing_fixture_devices": sorted(fixture.keys() - entities.keys()), "results": []}
         args.report.parent.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:

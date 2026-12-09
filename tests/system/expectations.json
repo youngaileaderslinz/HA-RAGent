@@ -1601,5 +1601,1520 @@
         }
       }
     ]
+  },
+  "X01": {
+    "title": "Open a cover and turn off a light in the same room",
+    "initial": {
+      "Garage Door": "closed",
+      "Garage Ceiling Light": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Open the garage door and turn off the garage ceiling light.",
+          "de": "Öffne das Garagentor und schalte das Deckenlicht in der Garage aus."
+        },
+        "states": {
+          "Garage Door": "open",
+          "Garage Ceiling Light": "off"
+        }
+      }
+    ]
+  },
+  "X02": {
+    "title": "Apply opposite commands to two office switches",
+    "initial": {
+      "Office PC Power": "off",
+      "Office Printer Plug": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Switch off the office printer plug and switch on the office PC power.",
+          "de": "Schalte die Druckersteckdose im Büro aus und die PC-Stromversorgung im Büro ein."
+        },
+        "states": {
+          "Office Printer Plug": "off",
+          "Office PC Power": "on"
+        }
+      }
+    ]
+  },
+  "X03": {
+    "title": "Change two kitchen appliances and leave a running fan alone",
+    "initial": {
+      "Kitchen Oven": "on",
+      "Kitchen Coffee Maker": "off",
+      "Kitchen Extractor Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the kitchen oven and turn on the coffee maker. Leave the extractor fan running.",
+          "de": "Schalte den Backofen in der Küche aus und die Kaffeemaschine ein. Lass den Dunstabzug laufen."
+        },
+        "states": {
+          "Kitchen Oven": "off",
+          "Kitchen Coffee Maker": "on",
+          "Kitchen Extractor Fan": "on"
+        }
+      }
+    ]
+  },
+  "X04": {
+    "title": "Send opposite fan commands across floors",
+    "initial": {
+      "Bathroom Fan": "on",
+      "Bedroom 2 Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Stop the bathroom fan and start the fan in bedroom 2.",
+          "de": "Schalte den Ventilator im Bad aus und den Ventilator in Schlafzimmer 2 ein."
+        },
+        "states": {
+          "Bathroom Fan": "off",
+          "Bedroom 2 Fan": "on"
+        }
+      }
+    ]
+  },
+  "X05": {
+    "title": "Handle an air quality question and a lighting command",
+    "initial": {
+      "Hallway Night Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Tell me the hallway air quality, then turn on the hallway night light.",
+          "de": "Nenne mir die Luftqualität im Flur und schalte danach das Nachtlicht im Flur ein."
+        },
+        "states": {
+          "Hallway Night Light": "on"
+        },
+        "readings": [
+          "Hallway Air Quality"
+        ]
+      }
+    ]
+  },
+  "X06": {
+    "title": "Turn off a light and read two remote temperatures",
+    "initial": {
+      "Dining Room Chandelier": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the dining room chandelier and tell me the temperatures in the office and garage.",
+          "de": "Schalte den Kronleuchter im Esszimmer aus und nenne mir die Temperaturen im Büro und in der Garage."
+        },
+        "states": {
+          "Dining Room Chandelier": "off"
+        },
+        "readings": [
+          "Office Temperature",
+          "Garage Temperature"
+        ]
+      }
+    ]
+  },
+  "X07": {
+    "title": "Switch three domains in one utterance",
+    "initial": {
+      "Kitchen Extractor Fan": "off",
+      "Bathroom Heater": "on",
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Start the kitchen extractor fan, turn off the bathroom heater, and turn on the bedroom 3 bedside lamp.",
+          "de": "Schalte den Dunstabzug in der Küche ein, die Heizung im Bad aus und die Nachttischlampe in Schlafzimmer 3 ein."
+        },
+        "states": {
+          "Kitchen Extractor Fan": "on",
+          "Bathroom Heater": "off",
+          "Bedroom 3 Bedside Lamp": "on"
+        }
+      }
+    ]
+  },
+  "X08": {
+    "title": "Close an open cover and read its room temperature",
+    "initial": {
+      "Garage Door": "open"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Close the garage door. What's the garage temperature?",
+          "de": "Schließe das Garagentor. Wie hoch ist die Temperatur in der Garage?"
+        },
+        "states": {
+          "Garage Door": "closed"
+        },
+        "readings": [
+          "Garage Temperature"
+        ]
+      }
+    ]
+  },
+  "X09": {
+    "title": "Turn on both named bedroom fans and keep a third fan off",
+    "initial": {
+      "Bedroom 1 Fan": "off",
+      "Bedroom 2 Fan": "off",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Start the fans in bedrooms 1 and 2. Keep the bathroom fan off.",
+          "de": "Schalte die Ventilatoren in Schlafzimmer 1 und 2 ein. Der Ventilator im Bad soll aus bleiben."
+        },
+        "states": {
+          "Bedroom 1 Fan": "on",
+          "Bedroom 2 Fan": "on",
+          "Bathroom Fan": "off"
+        }
+      }
+    ]
+  },
+  "X10": {
+    "title": "Use plug names to target three areas with opposite actions",
+    "initial": {
+      "Living Room Smart Plug": "on",
+      "Dining Room Smart Plug": "off",
+      "Hallway Smart Plug": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the dining room smart plug and turn off the living room and hallway smart plugs.",
+          "de": "Schalte die Steckdose im Esszimmer ein und die Steckdosen im Wohnzimmer und Flur aus."
+        },
+        "states": {
+          "Dining Room Smart Plug": "on",
+          "Living Room Smart Plug": "off",
+          "Hallway Smart Plug": "off"
+        }
+      }
+    ]
+  },
+  "X11": {
+    "title": "Operate two lights while answering a humidity reading",
+    "initial": {
+      "Bathroom Ceiling Light": "on",
+      "Bathroom Mirror Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the bathroom ceiling light, leave the mirror light on, and give me the bathroom humidity. Turn the mirror light on if needed.",
+          "de": "Schalte das Deckenlicht im Bad aus, schalte die Spiegelleuchte bei Bedarf ein und nenne mir die Luftfeuchtigkeit im Bad."
+        },
+        "states": {
+          "Bathroom Ceiling Light": "off",
+          "Bathroom Mirror Light": "on"
+        },
+        "readings": [
+          "Bathroom Humidity"
+        ]
+      }
+    ]
+  },
+  "X12": {
+    "title": "Resolve five targets in a mixture of reads and writes",
+    "initial": {
+      "Office Desk Lamp": "off",
+      "Kitchen Coffee Maker": "on",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the office desk lamp and the bathroom fan, turn off the coffee maker, and report the kitchen humidity and garage temperature.",
+          "de": "Schalte die Schreibtischlampe im Büro und den Ventilator im Bad ein, schalte die Kaffeemaschine aus und nenne die Luftfeuchtigkeit in der Küche sowie die Temperatur in der Garage."
+        },
+        "states": {
+          "Office Desk Lamp": "on",
+          "Bathroom Fan": "on",
+          "Kitchen Coffee Maker": "off"
+        },
+        "readings": [
+          "Kitchen Humidity",
+          "Garage Temperature"
+        ]
+      }
+    ]
+  },
+  "X13": {
+    "title": "Handle a repeated target alongside an independent command",
+    "initial": {
+      "Dining Room Sideboard Lamp": "off",
+      "Garage Workbench Plug": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the dining room sideboard lamp, turn off the garage workbench plug, and make sure the sideboard lamp is on.",
+          "de": "Schalte die Sideboardlampe im Esszimmer ein, schalte die Werkbanksteckdose in der Garage aus und stelle sicher, dass die Sideboardlampe an ist."
+        },
+        "states": {
+          "Dining Room Sideboard Lamp": "on",
+          "Garage Workbench Plug": "off"
+        }
+      }
+    ]
+  },
+  "X14": {
+    "title": "Turn off one numbered room plug and turn on another",
+    "initial": {
+      "Bedroom 2 Smart Plug": "on",
+      "Bedroom 3 Smart Plug": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Switch on the smart plug in bedroom 3 and switch the one in bedroom 2 off.",
+          "de": "Schalte die Steckdose in Schlafzimmer 3 ein und die in Schlafzimmer 2 aus."
+        },
+        "states": {
+          "Bedroom 3 Smart Plug": "on",
+          "Bedroom 2 Smart Plug": "off"
+        }
+      }
+    ]
+  },
+  "X15": {
+    "title": "Keep the office occupied reading separate from a garage action",
+    "initial": {
+      "Garage Ceiling Light": "off"
+    },
+    "requires": [
+      "Office Occupancy Sensor"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the garage ceiling light and tell me whether the office is occupied.",
+          "de": "Schalte das Deckenlicht in der Garage ein und sag mir, ob das Büro besetzt ist."
+        },
+        "states": {
+          "Garage Ceiling Light": "on"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "unoccupied|not occupied|no one|nobody|empty|vacant|not detected"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "nicht besetzt|unbesetzt|niemand|keine Anwesenheit|leer|frei"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "X16": {
+    "title": "Distinguish coffee maker power from fridge door status",
+    "initial": {
+      "Kitchen Coffee Maker": "off"
+    },
+    "requires": [
+      "Kitchen Fridge Door"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the coffee maker and tell me if the kitchen fridge door is open.",
+          "de": "Schalte die Kaffeemaschine ein und sag mir, ob die Kühlschranktür offen ist."
+        },
+        "states": {
+          "Kitchen Coffee Maker": "on"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "closed|not open|shut"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "geschlossen|zu\\b|nicht offen"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D01": {
+    "title": "Read temperatures from opposite floors",
+    "steps": [
+      {
+        "text": {
+          "en": "What's the temperature in bedroom 3 and in the living room?",
+          "de": "Wie warm ist es in Schlafzimmer 3 und im Wohnzimmer?"
+        },
+        "readings": [
+          "Bedroom 3 Temperature",
+          "Living Room Temperature"
+        ]
+      }
+    ]
+  },
+  "D02": {
+    "title": "Read unlike measurements in one answer",
+    "steps": [
+      {
+        "text": {
+          "en": "Give me the garage temperature and the bathroom humidity.",
+          "de": "Nenne mir die Temperatur in der Garage und die Luftfeuchtigkeit im Bad."
+        },
+        "readings": [
+          "Garage Temperature",
+          "Bathroom Humidity"
+        ]
+      }
+    ]
+  },
+  "D03": {
+    "title": "Report two air quality values in separate rooms",
+    "steps": [
+      {
+        "text": {
+          "en": "Read the air quality sensors in the hallway and dining room.",
+          "de": "Lies die Luftqualitätssensoren im Flur und im Esszimmer ab."
+        },
+        "readings": [
+          "Hallway Air Quality",
+          "Dining Room Air Quality"
+        ]
+      }
+    ]
+  },
+  "D04": {
+    "title": "Keep three humidity readings distinct",
+    "steps": [
+      {
+        "text": {
+          "en": "List the humidity in the bathroom, bedroom 2, and kitchen.",
+          "de": "Liste die Luftfeuchtigkeit im Bad, in Schlafzimmer 2 und in der Küche auf."
+        },
+        "readings": [
+          "Bathroom Humidity",
+          "Bedroom 2 Humidity",
+          "Kitchen Humidity"
+        ]
+      }
+    ]
+  },
+  "D05": {
+    "title": "Read only the two explicitly compared bedroom temperatures",
+    "steps": [
+      {
+        "text": {
+          "en": "What are the temperatures in bedrooms 1 and 3?",
+          "de": "Wie hoch sind die Temperaturen in Schlafzimmer 1 und 3?"
+        },
+        "readings": [
+          "Bedroom 1 Temperature",
+          "Bedroom 3 Temperature"
+        ],
+        "speech_none": [
+          "(?<![\\w.,])(?:16|21|22)(?!\\d|[.,]\\d)"
+        ]
+      }
+    ]
+  },
+  "D06": {
+    "title": "Compare office and garage temperatures and report the difference",
+    "steps": [
+      {
+        "text": {
+          "en": "Which is warmer, the office or garage, and by how many degrees?",
+          "de": "Wo ist es wärmer, im Büro oder in der Garage, und um wie viel Grad?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Office Temperature",
+              "Garage Temperature"
+            ],
+            "difference": true
+          }
+        ]
+      }
+    ]
+  },
+  "D07": {
+    "title": "Find the warmest among three specified rooms",
+    "steps": [
+      {
+        "text": {
+          "en": "Which is warmest out of the garage, bedroom 1, and living room?",
+          "de": "Wo ist es am wärmsten: in der Garage, in Schlafzimmer 1 oder im Wohnzimmer?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Garage Temperature",
+              "Bedroom 1 Temperature",
+              "Living Room Temperature"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "D08": {
+    "title": "Compare humidity with a percentage-point difference",
+    "steps": [
+      {
+        "text": {
+          "en": "Which is more humid, the kitchen or bedroom 2, and by how many percentage points?",
+          "de": "Wo ist die Luftfeuchtigkeit höher, in der Küche oder in Schlafzimmer 2, und um wie viele Prozentpunkte?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Kitchen Humidity",
+              "Bedroom 2 Humidity"
+            ],
+            "difference": true
+          }
+        ]
+      }
+    ]
+  },
+  "D09": {
+    "title": "Compare raw air quality readings without treating lower as higher",
+    "steps": [
+      {
+        "text": {
+          "en": "Which has the higher air quality sensor reading, the dining room or hallway?",
+          "de": "Wo ist der Messwert des Luftqualitätssensors höher, im Esszimmer oder im Flur?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Dining Room Air Quality",
+              "Hallway Air Quality"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "D10": {
+    "title": "Give a humidity value without converting a read into an action",
+    "initial": {
+      "Bathroom Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "What percentage is the bathroom humidity? Leave the fan alone.",
+          "de": "Wie hoch ist die Luftfeuchtigkeit im Bad in Prozent? Lass den Ventilator unverändert."
+        },
+        "readings": [
+          "Bathroom Humidity"
+        ],
+        "states": {
+          "Bathroom Fan": "on"
+        }
+      }
+    ]
+  },
+  "D11": {
+    "title": "Interpret a closed dining room window sensor",
+    "requires": [
+      "Dining Room Window Sensor"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Is the dining room window open?",
+          "de": "Ist das Fenster im Esszimmer offen?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "closed|not open|shut"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "geschlossen|zu\\b|nicht offen"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D12": {
+    "title": "Interpret no movement in the garage",
+    "requires": [
+      "Garage Motion Sensor"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Is the garage motion sensor detecting movement?",
+          "de": "Erkennt der Bewegungsmelder in der Garage gerade Bewegung?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "no motion|no movement|not detecting|nothing detected|no.*detected"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "keine Bewegung|erkennt nichts|nicht erkannt|kein.*Bewegung"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D13": {
+    "title": "Interpret a dry bathroom leak sensor",
+    "requires": [
+      "Bathroom Leak Sensor"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Did the bathroom leak sensor detect any water?",
+          "de": "Hat der Wassermelder im Bad Wasser erkannt?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "dry|no water|no leak|not detected"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "trocken|kein(?:e|en)? (?:Wasser|Leck)|nicht erkannt"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D14": {
+    "title": "Read the hallway smoke detector without changing any switch",
+    "requires": [
+      "Hallway Smoke Detector"
+    ],
+    "steps": [
+      {
+        "text": {
+          "en": "Is the hallway smoke detector reporting smoke right now?",
+          "de": "Meldet der Rauchmelder im Flur gerade Rauch?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "no smoke|not detecting|no alarm|not reporting"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "kein(?:en)? Rauch|nicht ausgelöst|kein Alarm|nicht.*Rauch"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D15": {
+    "title": "Report that the cover is open and keep the cover open",
+    "initial": {
+      "Garage Door": "open"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Is the garage door open or closed?",
+          "de": "Ist das Garagentor offen oder geschlossen?"
+        },
+        "states": {
+          "Garage Door": "open"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\bopen\\b|not closed"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "offen|geöffnet"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "D16": {
+    "title": "Read four distinct numeric values from four rooms",
+    "steps": [
+      {
+        "text": {
+          "en": "Tell me the dining room air quality, kitchen humidity, office temperature, and garage temperature.",
+          "de": "Nenne mir die Luftqualität im Esszimmer, die Luftfeuchtigkeit in der Küche und die Temperaturen im Büro und in der Garage."
+        },
+        "readings": [
+          "Dining Room Air Quality",
+          "Kitchen Humidity",
+          "Office Temperature",
+          "Garage Temperature"
+        ]
+      }
+    ]
+  },
+  "G01": {
+    "title": "Turn on lights in an empty hallway without touching its plug",
+    "initial": {
+      "@lights:Hallway": "off",
+      "Hallway Smart Plug": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on every light in the hallway.",
+          "de": "Schalte alle Lichter im Flur ein."
+        },
+        "states": {
+          "@lights:Hallway": "on",
+          "Hallway Smart Plug": "off"
+        }
+      }
+    ]
+  },
+  "G02": {
+    "title": "Turn off a bathroom light group while preserving a running fan",
+    "initial": {
+      "@lights:Bathroom": "on",
+      "Bathroom Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off all the bathroom lights and leave the bathroom fan running.",
+          "de": "Schalte alle Lichter im Bad aus und lass den Ventilator im Bad laufen."
+        },
+        "states": {
+          "@lights:Bathroom": "off",
+          "Bathroom Fan": "on"
+        }
+      }
+    ]
+  },
+  "G03": {
+    "title": "Turn on lights across two rooms while excluding a specific lamp",
+    "initial": {
+      "@lights:Dining Room": "off",
+      "@lights:Living Room": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the lights in the dining room and living room, except for the sideboard lamp.",
+          "de": "Schalte die Lichter im Esszimmer und Wohnzimmer ein, außer der Sideboardlampe."
+        },
+        "states": {
+          "@lights:Dining Room": "on",
+          "@lights:Living Room": "on",
+          "Dining Room Sideboard Lamp": "off"
+        }
+      }
+    ]
+  },
+  "G04": {
+    "title": "Protect an entire room when turning off floor lights",
+    "initial": {
+      "@lights:2nd Floor": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the second-floor lights, except the ones in bedroom 2.",
+          "de": "Schalte die Lichter im zweiten Stock aus, außer denen in Schlafzimmer 2."
+        },
+        "states": {
+          "@lights:2nd Floor": "off",
+          "@lights:Bedroom 2": "on"
+        }
+      }
+    ]
+  },
+  "G05": {
+    "title": "Include first-floor lights and exclude an already dark kitchen",
+    "initial": {
+      "@lights:1st Floor": "off",
+      "@lights:2nd Floor": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all first-floor lights apart from the kitchen lights.",
+          "de": "Schalte alle Lichter im ersten Stock ein, außer den Lichtern in der Küche."
+        },
+        "states": {
+          "@lights:1st Floor": "on",
+          "@lights:Kitchen": "off",
+          "@lights:2nd Floor": "off"
+        }
+      }
+    ]
+  },
+  "G06": {
+    "title": "Apply opposite room-wide commands within the same floor",
+    "initial": {
+      "@lights:Bedroom 1": "on",
+      "@lights:Bedroom 3": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Switch every light off in bedroom 1 and every light on in bedroom 3.",
+          "de": "Schalte alle Lichter in Schlafzimmer 1 aus und alle Lichter in Schlafzimmer 3 ein."
+        },
+        "states": {
+          "@lights:Bedroom 1": "off",
+          "@lights:Bedroom 3": "on"
+        }
+      }
+    ]
+  },
+  "G07": {
+    "title": "Exclude one member of a floor-wide fan group",
+    "initial": {
+      "Bedroom 1 Fan": "on",
+      "Bedroom 2 Fan": "on",
+      "Bathroom Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the second-floor fans, but keep the one in bedroom 1 running.",
+          "de": "Schalte die Ventilatoren im zweiten Stock aus, lass aber den in Schlafzimmer 1 laufen."
+        },
+        "states": {
+          "Bedroom 1 Fan": "on",
+          "Bedroom 2 Fan": "off",
+          "Bathroom Fan": "on"
+        }
+      }
+    ]
+  },
+  "G08": {
+    "title": "Keep a garage door closed while lighting the room",
+    "initial": {
+      "Garage Door": "closed",
+      "Garage Ceiling Light": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the garage lights only. Keep the garage door closed.",
+          "de": "Schalte nur das Licht in der Garage ein. Das Garagentor soll geschlossen bleiben."
+        },
+        "states": {
+          "Garage Ceiling Light": "on",
+          "Garage Door": "closed"
+        }
+      }
+    ]
+  },
+  "G09": {
+    "title": "Apply a specific light type across rooms without touching bedside lamps",
+    "initial": {
+      "Bedroom 1 Ceiling Light": "off",
+      "Bedroom 2 Ceiling Light": "off",
+      "Bedroom 3 Ceiling Light": "off",
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on only the ceiling lights in bedrooms 1, 2, and 3.",
+          "de": "Schalte in Schlafzimmer 1, 2 und 3 nur die Deckenlichter ein."
+        },
+        "states": {
+          "Bedroom 1 Ceiling Light": "on",
+          "Bedroom 2 Ceiling Light": "on",
+          "Bedroom 3 Ceiling Light": "on"
+        }
+      }
+    ]
+  },
+  "G10": {
+    "title": "Exclude two named lights from a floor command",
+    "initial": {
+      "@lights:1st Floor": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the lights on the first floor except the hallway night light and office desk lamp.",
+          "de": "Schalte die Lichter im ersten Stock aus, außer dem Nachtlicht im Flur und der Schreibtischlampe im Büro."
+        },
+        "states": {
+          "@lights:1st Floor": "off",
+          "Hallway Night Light": "on",
+          "Office Desk Lamp": "on"
+        }
+      }
+    ]
+  },
+  "G11": {
+    "title": "Switch only the selected kitchen devices and leave light and fan unchanged",
+    "initial": {
+      "Kitchen Oven": "on",
+      "Kitchen Coffee Maker": "on",
+      "Kitchen Ceiling Light": "on",
+      "Kitchen Extractor Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off only the oven and coffee maker in the kitchen.",
+          "de": "Schalte in der Küche nur den Backofen und die Kaffeemaschine aus."
+        },
+        "states": {
+          "Kitchen Oven": "off",
+          "Kitchen Coffee Maker": "off",
+          "Kitchen Ceiling Light": "on",
+          "Kitchen Extractor Fan": "on"
+        }
+      }
+    ]
+  },
+  "G12": {
+    "title": "Close a cover while leaving the room lights unchanged",
+    "initial": {
+      "Garage Door": "open",
+      "Garage Ceiling Light": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Close just the garage door. Leave the light as it is.",
+          "de": "Schließe nur das Garagentor. Lass das Licht unverändert."
+        },
+        "states": {
+          "Garage Door": "closed",
+          "Garage Ceiling Light": "on"
+        }
+      }
+    ]
+  },
+  "G13": {
+    "title": "Clarify which fan before touching any of several matching devices",
+    "initial": {
+      "Bedroom 1 Fan": "off",
+      "Bedroom 2 Fan": "off",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on one of the bedroom fans. Ask me which bedroom first.",
+          "de": "Schalte einen der Ventilatoren in den Schlafzimmern ein. Frage mich vorher, welches Schlafzimmer."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which bedroom"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welches Schlafzimmer"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "G14": {
+    "title": "A nonexistent combined room label never starts a known device",
+    "initial": {
+      "@lights:Bathroom": "off",
+      "@lights:Office": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the lights in the guest office on the third floor.",
+          "de": "Schalte im Gästebüro im dritten Stock das Licht ein."
+        },
+        "allow_error": true
+      }
+    ]
+  },
+  "G15": {
+    "title": "A removed target in one sentence stays unchanged",
+    "initial": {
+      "Living Room Ceiling Light": "on",
+      "Living Room Floor Lamp": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off the living room ceiling light and floor lamp. Actually, keep the floor lamp on.",
+          "de": "Schalte das Deckenlicht und die Stehlampe im Wohnzimmer aus. Lass die Stehlampe doch an."
+        },
+        "states": {
+          "Living Room Ceiling Light": "off",
+          "Living Room Floor Lamp": "on"
+        }
+      }
+    ]
+  },
+  "G16": {
+    "title": "Resolve a registered German area alias without crossing rooms",
+    "initial": {
+      "@lights:Office": "off",
+      "@lights:Kitchen": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the lights in the room called Büro.",
+          "de": "Schalte alle Lichter im Arbeitszimmer ein."
+        },
+        "states": {
+          "@lights:Office": "on",
+          "@lights:Kitchen": "off"
+        }
+      }
+    ]
+  },
+  "F01": {
+    "title": "Resolve a bedroom fan ambiguity before starting the chosen fan",
+    "initial": {
+      "Bedroom 1 Fan": "off",
+      "Bedroom 2 Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Start the fan in one bedroom, but ask me which bedroom first.",
+          "de": "Starte einen Ventilator in einem Schlafzimmer, frage mich aber zuerst nach der Zimmernummer."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Bedroom 2.",
+          "de": "Schlafzimmer 2."
+        },
+        "states": {
+          "Bedroom 2 Fan": "on",
+          "Bedroom 1 Fan": "off"
+        }
+      }
+    ]
+  },
+  "F02": {
+    "title": "Apply a correction to a switch instead of a similarly named light",
+    "initial": {
+      "Hallway Smart Plug": "off",
+      "Hallway Ceiling Light": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the hallway smart plug.",
+          "de": "Schalte die Steckdose im Flur ein."
+        },
+        "states": {
+          "Hallway Smart Plug": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Actually, turn it back off.",
+          "de": "Schalte sie doch wieder aus."
+        },
+        "states": {
+          "Hallway Smart Plug": "off",
+          "Hallway Ceiling Light": "on"
+        }
+      }
+    ]
+  },
+  "F03": {
+    "title": "Retain a cover target after reading a nearby sensor",
+    "initial": {
+      "Garage Door": "closed"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Open the garage door.",
+          "de": "Öffne das Garagentor."
+        },
+        "states": {
+          "Garage Door": "open"
+        }
+      },
+      {
+        "text": {
+          "en": "What's the garage temperature?",
+          "de": "Wie warm ist es in der Garage?"
+        },
+        "readings": [
+          "Garage Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Close it again.",
+          "de": "Schließe es wieder."
+        },
+        "states": {
+          "Garage Door": "closed"
+        }
+      }
+    ]
+  },
+  "F04": {
+    "title": "Compare two humidity readings carried from separate turns",
+    "steps": [
+      {
+        "text": {
+          "en": "What is the kitchen humidity?",
+          "de": "Wie hoch ist die Luftfeuchtigkeit in der Küche?"
+        },
+        "readings": [
+          "Kitchen Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "And in bedroom 2?",
+          "de": "Und in Schlafzimmer 2?"
+        },
+        "readings": [
+          "Bedroom 2 Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "Which of those two rooms is more humid?",
+          "de": "In welchem dieser beiden Räume ist die Luftfeuchtigkeit höher?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Kitchen Humidity",
+              "Bedroom 2 Humidity"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "F05": {
+    "title": "A one-device correction preserves the rest of a group",
+    "initial": {
+      "@lights:Bathroom": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all bathroom lights.",
+          "de": "Schalte alle Lichter im Bad ein."
+        },
+        "states": {
+          "@lights:Bathroom": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Actually, leave just the mirror light on.",
+          "de": "Lass doch nur die Spiegelleuchte an."
+        },
+        "states": {
+          "Bathroom Mirror Light": "on",
+          "Bathroom Ceiling Light": "off"
+        }
+      }
+    ]
+  },
+  "F06": {
+    "title": "Carry a named plug action past an unrelated factual question",
+    "initial": {
+      "Garage Workbench Plug": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the garage workbench plug.",
+          "de": "Schalte die Werkbanksteckdose in der Garage ein."
+        },
+        "states": {
+          "Garage Workbench Plug": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "How many minutes are in two hours?",
+          "de": "Wie viele Minuten haben zwei Stunden?"
+        },
+        "speech_all": [
+          "\\b120\\b|one hundred (?:and )?twenty|hundertzwanzig"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn that plug off again.",
+          "de": "Schalte diese Steckdose wieder aus."
+        },
+        "states": {
+          "Garage Workbench Plug": "off"
+        }
+      }
+    ]
+  },
+  "F07": {
+    "title": "Carry the humidity reading type into a different room",
+    "steps": [
+      {
+        "text": {
+          "en": "Give me the bathroom humidity.",
+          "de": "Nenne mir die Luftfeuchtigkeit im Bad."
+        },
+        "readings": [
+          "Bathroom Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "What about the kitchen?",
+          "de": "Und in der Küche?"
+        },
+        "readings": [
+          "Kitchen Humidity"
+        ]
+      }
+    ]
+  },
+  "F08": {
+    "title": "Resolve an air quality follow-up in the hallway",
+    "steps": [
+      {
+        "text": {
+          "en": "What's the air quality in the dining room?",
+          "de": "Wie ist die Luftqualität im Esszimmer?"
+        },
+        "readings": [
+          "Dining Room Air Quality"
+        ]
+      },
+      {
+        "text": {
+          "en": "And what does the hallway sensor say?",
+          "de": "Und was zeigt der Sensor im Flur?"
+        },
+        "readings": [
+          "Hallway Air Quality"
+        ]
+      }
+    ]
+  },
+  "F09": {
+    "title": "A named action overrides a previous action on the same floor",
+    "initial": {
+      "Dining Room Chandelier": "off",
+      "Living Room Floor Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the dining room chandelier.",
+          "de": "Schalte den Kronleuchter im Esszimmer ein."
+        },
+        "states": {
+          "Dining Room Chandelier": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Now turn on the living room floor lamp.",
+          "de": "Schalte jetzt die Stehlampe im Wohnzimmer ein."
+        },
+        "states": {
+          "Living Room Floor Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it back off.",
+          "de": "Schalte sie wieder aus."
+        },
+        "states": {
+          "Living Room Floor Lamp": "off",
+          "Dining Room Chandelier": "on"
+        }
+      }
+    ]
+  },
+  "F10": {
+    "title": "A failed cover lookup preserves a previously successful cover target",
+    "initial": {
+      "Garage Door": "closed"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Open the garage door.",
+          "de": "Öffne das Garagentor."
+        },
+        "states": {
+          "Garage Door": "open"
+        }
+      },
+      {
+        "text": {
+          "en": "Close the greenhouse roof hatch.",
+          "de": "Schließe die Dachluke im Gewächshaus."
+        },
+        "allow_error": true
+      },
+      {
+        "text": {
+          "en": "Close the door you opened earlier.",
+          "de": "Schließe das Tor, das du vorhin geöffnet hast."
+        },
+        "states": {
+          "Garage Door": "closed"
+        }
+      }
+    ]
+  },
+  "F11": {
+    "title": "Keep a light group together when the requested state reverses",
+    "initial": {
+      "@lights:Living Room": "off",
+      "@lights:Dining Room": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all lights in the living room and dining room.",
+          "de": "Schalte alle Lichter im Wohnzimmer und Esszimmer ein."
+        },
+        "states": {
+          "@lights:Living Room": "on",
+          "@lights:Dining Room": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Now turn those lights back off.",
+          "de": "Schalte diese Lichter wieder aus."
+        },
+        "states": {
+          "@lights:Living Room": "off",
+          "@lights:Dining Room": "off"
+        }
+      }
+    ]
+  },
+  "F12": {
+    "title": "Explicitly query switch state and then operate the referenced switch",
+    "initial": {
+      "Garage Freezer": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Is the garage freezer switched on?",
+          "de": "Ist der Gefrierschrank in der Garage eingeschaltet?"
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\bon\\b|running"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\ban\\b|eingeschaltet|läuft"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "Turn that freezer off.",
+          "de": "Schalte diesen Gefrierschrank aus."
+        },
+        "states": {
+          "Garage Freezer": "off"
+        }
+      }
+    ]
+  },
+  "F13": {
+    "title": "A clarification answer must preserve the requested fan type and direction",
+    "initial": {
+      "Bedroom 1 Fan": "on",
+      "Bedroom 2 Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn off one bedroom fan. Ask which one before acting.",
+          "de": "Schalte einen Ventilator im Schlafzimmer aus. Frage vorher, welchen."
+        },
+        "localized": {
+          "en": {
+            "speech_all": [
+              "\\?|which"
+            ]
+          },
+          "de": {
+            "speech_all": [
+              "\\?|welche"
+            ]
+          }
+        }
+      },
+      {
+        "text": {
+          "en": "The one in bedroom 1.",
+          "de": "Den in Schlafzimmer 1."
+        },
+        "states": {
+          "Bedroom 1 Fan": "off",
+          "Bedroom 2 Fan": "on"
+        }
+      }
+    ]
+  },
+  "F14": {
+    "title": "Report two distinct temperatures after an intervening light command",
+    "initial": {
+      "Office Desk Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Read the temperatures in the office and living room.",
+          "de": "Lies die Temperaturen im Büro und Wohnzimmer ab."
+        },
+        "readings": [
+          "Office Temperature",
+          "Living Room Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn on the office desk lamp.",
+          "de": "Schalte die Schreibtischlampe im Büro ein."
+        },
+        "states": {
+          "Office Desk Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Which of the two rooms was warmer?",
+          "de": "Welcher der beiden Räume war wärmer?"
+        },
+        "comparisons": [
+          {
+            "readings": [
+              "Office Temperature",
+              "Living Room Temperature"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "F15": {
+    "title": "Discount a stale target after the user deliberately opens a new chat",
+    "initial": {
+      "Kitchen Coffee Maker": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the kitchen coffee maker.",
+          "de": "Schalte die Kaffeemaschine in der Küche ein."
+        },
+        "states": {
+          "Kitchen Coffee Maker": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Turn it off.",
+          "de": "Schalte sie aus."
+        },
+        "new_chat": true,
+        "allow_error": true
+      }
+    ]
+  },
+  "F16": {
+    "title": "Resolve an explicit second reading despite an earlier room-only follow-up",
+    "steps": [
+      {
+        "text": {
+          "en": "What's the temperature in bedroom 1?",
+          "de": "Wie warm ist es in Schlafzimmer 1?"
+        },
+        "readings": [
+          "Bedroom 1 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "And bedroom 3?",
+          "de": "Und in Schlafzimmer 3?"
+        },
+        "readings": [
+          "Bedroom 3 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "What is the air quality in the hallway?",
+          "de": "Wie ist die Luftqualität im Flur?"
+        },
+        "readings": [
+          "Hallway Air Quality"
+        ]
+      }
+    ]
   }
 }

@@ -58,6 +58,112 @@ def test_device_search_provides_ids_and_context_without_detail(compact_search):
     assert search.result_context(result) == ([], [])
 
 
+def test_exact_device_search_uses_local_names_and_keeps_each_batch_bounded(compact_search):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    settings = entry.subentries[search.subentry_id].data
+    settings[const.CONF_RETRIEVAL_METHOD] = const.RETRIEVAL_METHOD_AUTOMATIC
+    settings[const.CONF_MAX_DEVICES_TO_EXTRACT] = 2
+    devices = asyncio.run(entry.vector_db_backend.async_get_lexical_objects(DeviceEmbedding))
+    devices[1].aliases = ["Schreibtischlampe im Büro"]
+
+    first = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["light.office_3", "Schreibtischlampe im Bu\u0308ro", "Office light 2"],
+    })))
+    second = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["Office light 2", "Office light 0"],
+    })))
+
+    assert [item["entity_id"] for item in first["results"]] == ["light.office_3", "light.office_1"]
+    assert [item["entity_id"] for item in second["results"]] == ["light.office_2", "light.office_0"]
+    assert all(item["rationale"] == "name_match" for item in first["results"] + second["results"])
+    assert first["unreturned_queries"] == ["Office light 2"]
+    assert MessageHelper.compact_tool_result_value(search.name, first)["unreturned_queries"] == ["Office light 2"]
+    assert "unreturned_queries" not in second
+    repeated = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["light.office_3", "Schreibtischlampe im Bu\u0308ro", "Office light 2"],
+    })))
+    assert repeated["status"] == "same_as"
+    assert repeated["unreturned_queries"] == ["Office light 2"]
+    entry.embedder_backend.async_embed_text.assert_not_awaited()
+    entry.vector_db_backend.async_retrieve_scored_objects.assert_not_awaited()
+
+
+def test_ambiguous_device_name_keeps_semantic_search_available(compact_search):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    entry.subentries[search.subentry_id].data[const.CONF_RETRIEVAL_METHOD] = const.RETRIEVAL_METHOD_AUTOMATIC
+    devices = asyncio.run(entry.vector_db_backend.async_get_lexical_objects(DeviceEmbedding))
+    devices[1].aliases = devices[2].aliases = ["Desk light"]
+
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["Office light 0", "Desk light"],
+    })))
+
+    assert {"light.office_1", "light.office_2"} <= {item["entity_id"] for item in result["results"]}
+    entry.embedder_backend.async_embed_text.assert_awaited_once_with(
+        entry.subentries[search.subentry_id].data, "Desk light",
+    )
+
+
+@pytest.mark.parametrize("minimum,expected_embeddings", [(2, 0), (3, 1)])
+def test_exact_batch_only_expands_candidates_when_below_the_configured_minimum(
+    compact_search, minimum, expected_embeddings,
+):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    settings = entry.subentries[search.subentry_id].data
+    settings[const.CONF_RETRIEVAL_METHOD] = const.RETRIEVAL_METHOD_AUTOMATIC
+    settings[const.CONF_MIN_DEVICES_TO_EXTRACT] = minimum
+    devices = asyncio.run(entry.vector_db_backend.async_get_lexical_objects(DeviceEmbedding))
+    devices[1].aliases = ["Éclairage de l’atelier"]
+    devices[3].aliases = ["Zonas lámpa 31"]
+
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["ZONAS LÁMPA 31", "E\u0301clairage de l’atelier"],
+    })))
+
+    assert len(result["results"]) == minimum
+    assert [item["entity_id"] for item in result["results"][:2]] == [devices[3].id, devices[1].id]
+    assert entry.embedder_backend.async_embed_text.await_count == expected_embeddings
+
+
+def test_mixed_batch_rechecks_exposure_after_ranking(compact_search, monkeypatch):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    entry.subentries[search.subentry_id].data[const.CONF_RETRIEVAL_METHOD] = const.RETRIEVAL_METHOD_AUTOMATIC
+    hidden = set()
+    monkeypatch.setattr(search_tools_module, "async_should_expose", lambda _hass, _assistant, entity_id: entity_id not in hidden)
+
+    async def embed(_config, _query):
+        hidden.add("light.office_3")
+        return [1.0, 0.0]
+
+    entry.embedder_backend.async_embed_text.side_effect = embed
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["light.office_3", "office lights"],
+    })))
+
+    assert result["status"] == "ok"
+    assert "light.office_3" not in {device["entity_id"] for device in result["results"]}
+
+
+def test_exact_batch_keeps_a_filtered_out_name_out_of_the_results(compact_search):
+    search, _ = compact_search
+    entry = search.hass.data[const.DOMAIN][search.entry_id]
+    settings = entry.subentries[search.subentry_id].data
+    settings[const.CONF_RETRIEVAL_METHOD] = const.RETRIEVAL_METHOD_AUTOMATIC
+    settings[const.CONF_MIN_DEVICES_TO_EXTRACT] = 1
+    search.hass.states.get("light.office_1").state = "on"
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={
+        "search_queries": ["light.office_3", "light.office_1"], "filters": {"state": "on"},
+    })))
+
+    assert [item["entity_id"] for item in result["results"]] == ["light.office_1"]
+    assert "unreturned_queries" not in result
+    entry.embedder_backend.async_embed_text.assert_not_awaited()
+
+
 def test_search_rechecks_assist_exposure_after_a_device_is_hidden(compact_search, monkeypatch):
     search, _ = compact_search
     request = SimpleNamespace(tool_args={"search_queries": ["office"], "scope": "devices"})
@@ -93,7 +199,7 @@ def test_detail_remains_available_for_missing_facts_and_unexposed_tools(compact_
     tools = asyncio.run(search._async_call(SimpleNamespace(tool_args={
         "search_queries": ["office lights"], "scope": "tools",
     })))
-    assert search.result_context(tools) == ([], [])
+    assert search.result_context(tools) == ([], [actions[0].name])
     assert "parameters" not in tools["results"][0]
     tool_detail = asyncio.run(search._async_call(SimpleNamespace(tool_args={
         "operation": "detail", "result_id": tools["results"][0]["id"], "scope": "tools",

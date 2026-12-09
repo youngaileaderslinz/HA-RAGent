@@ -284,15 +284,17 @@ class ToolExtractor:
                 _logger.log_string(logging.WARNING, f"Could not extract metadata for tool {name}: {err}")
                 metadata = ToolMetadata()
             translations = getattr(llm_api, "translations", None)
-            native_power = isinstance(llm_api, RAGentAugmentedAPIInstance) and is_native_power_tool(tool)
-            if native_power:
+            is_native_power_control_intent = (
+                isinstance(llm_api, RAGentAugmentedAPIInstance) and is_native_power_tool(tool)
+            )
+            if is_native_power_control_intent:
                 language = (getattr(getattr(llm_api, "llm_context", None), "language", None) or "").split("-", 1)[0].lower()
                 if language in RAGentTranslations.supported_languages():
                     translations = RAGentTranslations(language)
             if isinstance(cls._unwrapped_tool(tool), getattr(llm, "IntentTool", ())):
                 parameters = cls._parameters_for_prompt(parameters, metadata, translations)
             description = getattr(tool, "description", "")
-            if native_power and isinstance(translations, RAGentTranslations):
+            if is_native_power_control_intent and isinstance(translations, RAGentTranslations):
                 parameters = deepcopy(parameters)
                 properties = parameters.setdefault("properties", {})
                 for field in EXCLUSION_FIELDS:

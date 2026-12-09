@@ -2,9 +2,11 @@
 
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import re
 import threading
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -29,6 +31,7 @@ class FakeAPI:
         self.responses = []
         self.memories = {"memories": [{"id": "original", "content": "Original fact"}]}
         self.imports = []
+        self.retry_events = []
 
     def states(self):
         return [{"entity_id": entity_id, "state": value, "attributes": {"friendly_name": self.names[entity_id]}}
@@ -79,6 +82,7 @@ def test_catalog_pairs_languages_with_shared_states_and_explicit_timing():
     scenarios = load_scenarios()
     validate_scenarios(scenarios, fixture)
     cases = {s.case_id for s in scenarios}
+    assert len(cases) >= 100
     assert {s.id for s in scenarios} == {f"{case}-{language}" for case in cases for language in ("en", "de")}
     for case in cases:
         en, de = [next(s for s in scenarios if s.id == f"{case}-{language}") for language in ("en", "de")]
@@ -133,11 +137,22 @@ def test_saved_device_fact_rejects_another_entity_id(fixture):
     assert result["status"] == "fail"
 
 
-def test_timeout_is_not_replayed_and_setup_is_restored(fixture):
+def test_timeout_is_not_replayed_and_setup_is_restored(fixture, monkeypatch):
     api = FakeAPI()
     api.responses = [runner.ApiError("request timed out")]
+    now = 0.0
+    converse = api.converse
+
+    def timed_converse(*args):
+        nonlocal now
+        now += 3.5
+        return converse(*args)
+
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now)
+    monkeypatch.setattr(api, "converse", timed_converse)
     result = run_case(api, fixture, [Step("question", {})], initial={"Office Desk Lamp": "on"})
     assert result["status"] == "error"
+    assert result["turns"][0]["elapsed_seconds"] == 3.5
     assert len(api.requests) == 1
     assert api.values["light.office_42"] == "off"
 
@@ -255,6 +270,37 @@ def test_api_transport_sends_auth_json_and_conversation_id_without_retries(langu
         server.server_close()
 
 
+@pytest.mark.parametrize("method,first_error,retried", [
+    ("GET", HTTPError("http://localhost", 503, "Unavailable", {}, BytesIO()), True),
+    ("GET", TimeoutError(), True),
+    ("POST", URLError(ConnectionRefusedError()), True),
+    ("POST", TimeoutError(), False),
+    ("POST", HTTPError("http://localhost", 503, "Unavailable", {}, BytesIO()), False),
+])
+def test_evaluation_retries_only_requests_that_can_be_sent_again(method, first_error, retried, monkeypatch):
+    api = runner.HomeAssistantAPI("http://localhost", "test-token", retries=2)
+    outcomes = iter((first_error, BytesIO(b'{"ok": true}')))
+    delays = []
+
+    def open_request(*args, **kwargs):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(api.opener, "open", open_request)
+    monkeypatch.setattr(runner.time, "sleep", delays.append)
+    if retried:
+        assert api.request(method, "/test") == {"ok": True}
+        assert api.retry_events[0]["request"] == f"{method} /test"
+        assert delays == [1]
+    else:
+        with pytest.raises(runner.ApiError):
+            api.request(method, "/test")
+        assert not api.retry_events
+        assert not delays
+
+
 def test_list_needs_no_credentials_or_live_home_assistant(monkeypatch, capsys):
     monkeypatch.delenv("HA_TOKEN", raising=False)
     monkeypatch.delenv("HA_AGENT_ID", raising=False)
@@ -330,18 +376,21 @@ def test_missing_default_env_is_optional_but_explicit_path_must_exist(tmp_path, 
         runner.read_env_file(tmp_path / "missing.env")
 
 
-@pytest.mark.parametrize("source", ["file", "environment", "cli"])
-def test_main_reads_env_file_with_environment_and_cli_overrides(fixture, monkeypatch, tmp_path, source):
+@pytest.mark.parametrize("source,backend", [
+    ("file", "ollama"), ("environment", "ollama"), ("cli", "ollama"), ("file", "openai_compatible"),
+])
+def test_main_selects_one_backend_agent(fixture, monkeypatch, tmp_path, source, backend):
     path = tmp_path / ".env"
-    path.write_text("HA_URL=http://file:8123\nHA_AGENT_ID=conversation.file\nHA_TOKEN=file-token\n", encoding="utf-8")
+    path.write_text("HA_URL=http://file:8123\nHA_AGENT_ID=conversation.file\n"
+                    "HA_AGENT_ID_OPENAI_COMPATIBLE=conversation.compatible\nHA_TOKEN=file-token\n", encoding="utf-8")
     monkeypatch.setattr(runner, "DEFAULT_ENV_FILE", path)
-    for key in ("HA_URL", "HA_AGENT_ID", "HA_TOKEN"):
+    for key in ("HA_URL", "HA_AGENT_ID", "HA_AGENT_ID_OLLAMA", "HA_AGENT_ID_OPENAI_COMPATIBLE", "HA_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     if source != "file":
         monkeypatch.setenv("HA_URL", "http://environment:8123")
         monkeypatch.setenv("HA_AGENT_ID", "conversation.environment")
         monkeypatch.setenv("HA_TOKEN", "environment-token")
-    agent_id = f"conversation.{source}"
+    agent_id = "conversation.compatible" if backend == "openai_compatible" else f"conversation.{source}"
     api = FakeAPI()
     original_states = api.states
     api.states = lambda: original_states() + [{"entity_id": agent_id, "state": "unknown", "attributes": {}}]
@@ -349,8 +398,8 @@ def test_main_reads_env_file_with_environment_and_cli_overrides(fixture, monkeyp
     api.request = lambda method, api_path: {"version": "test-version"}
     clients = []
 
-    def create_client(url, token, timeout):
-        clients.append((url, token, timeout))
+    def create_client(url, token, timeout, retries):
+        clients.append((url, token, timeout, retries))
         return api
 
     monkeypatch.setattr(runner, "HomeAssistantAPI", create_client)
@@ -364,10 +413,14 @@ def test_main_reads_env_file_with_environment_and_cli_overrides(fixture, monkeyp
     args = ["--report", str(report_path), "--state-timeout", "0"]
     if source == "cli":
         args += ["--url", "http://cli:8123", "--agent", agent_id]
+    if backend != "ollama":
+        args += ["--backend", backend]
     assert runner.main(args) == 0
-    assert clients == [(f"http://{source}:8123", "file-token" if source == "file" else "environment-token", 480)]
+    assert clients == [(f"http://{source}:8123", "file-token" if source == "file" else "environment-token", 480, 2)]
     assert api.requests[0]["agent_id"] == agent_id
-    assert "-token" not in report_path.read_text(encoding="utf-8")
+    report_text = report_path.read_text(encoding="utf-8")
+    assert json.loads(report_text)["backend"] == backend
+    assert "-token" not in report_text
 
 
 def test_empty_file_token_fails_without_prompting(tmp_path, monkeypatch, capsys):

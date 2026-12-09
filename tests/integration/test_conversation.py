@@ -9,6 +9,7 @@ from homeassistant.util import dt as dt_util
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from custom_components.ha_ragent.src.const import (
+    CONF_EXCLUDED_TOOLS,
     CONF_LLM_HASS_API,
     CONF_MAX_TOOL_CALL_ITERATIONS,
     CONF_MAX_DEVICES_TO_EXTRACT,
@@ -417,7 +418,7 @@ def test_device_search_recovers_argument_errors_without_detail(compact_search, i
     (True, False, False), (False, False, False), (True, True, False), (True, False, True),
 ])
 @pytest.mark.parametrize("discover_device", [False, True])
-def test_compact_search_defers_live_schema_until_detail_and_executes(
+def test_compact_tool_search_exposes_live_schema_for_the_next_model_call(
     available, scheduled, web_search, discover_device, compact_search,
 ):
     from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
@@ -435,18 +436,13 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
     api._wrapped_api = SimpleNamespace()
     exposed = []
     requests = []
-    selected = {}
     schemas = []
     web_search_name = RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
     web_queries = []
 
     async def execute(call):
         if call.tool_name.endswith("HassSemanticSearch"):
-            result = await search._async_call(call)
-            if "results" in result:
-                for candidate in result["results"]:
-                    selected.setdefault(candidate["type"] + "s", candidate["id"])
-            return result
+            return await search._async_call(call)
         if call.tool_name == web_search_name:
             web_queries.append(call.tool_args["query"])
             return {"success": True, "results": []}
@@ -466,14 +462,7 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
                 })
             args = {"search_queries": ["office lights"], "scope": "tools"}
             name = "ha_ragent__HassSemanticSearch"
-        elif n == 2:
-            if "devices" in selected:
-                yield _tool_call("ha_ragent__HassSemanticSearch", {
-                    "operation": "detail", "result_id": selected["devices"], "scope": "devices",
-                })
-            args = {"operation": "detail", "result_id": selected["tools"], "scope": "tools"}
-            name = "ha_ragent__HassSemanticSearch"
-        elif n == 3 and available and not scheduled:
+        elif n == 2 and available and not scheduled:
             args = {"name": "light.office_0"}
             name = action.name
         else:
@@ -496,8 +485,9 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
         agent, api, SimpleNamespace(agent_id="agent", language="en", conversation_id="turn"), initial,
         SimpleNamespace(content=[]), history, [], "Control office lights", ContinuityContext(), scheduled_request=scheduled))
     assert result.response.error_code is None
-    assert requests[0][0] == requests[1][0] == [tool.name for tool in initial]
-    assert (action.name in requests[2][0]) == (available and not scheduled)
+    assert requests[0][0] == [tool.name for tool in initial]
+    assert (action.name in requests[1][0]) == (available and not scheduled)
+    assert len(requests) == (3 if available and not scheduled else 2)
     assert exposed == ([action.name] if available and not scheduled else [])
     assert web_queries == (["office lighting"] if web_search else [])
     assert "_candidate_entities" not in json.dumps([messages for _, messages in requests])
@@ -508,13 +498,62 @@ def test_compact_search_defers_live_schema_until_detail_and_executes(
                              if isinstance(message, ragent_module.conversation.ToolResultContent)]
         identities = next(mapping for mapping in stored_candidates if mapping)
         assert set(identities.values()) == {f"light.office_{n}" for n in range(4)}
-    detail = [m["content"] for m in requests[2][1] if m["role"] == "tool"][-1]
+    search_result = next(m["content"] for m in requests[1][1] if m["role"] == "tool"
+                         and m["tool_name"] == search.name and m["content"].get("available_tools") is not None)
+    assert "parameters" not in search_result["results"][0]
     if available and not scheduled:
-        assert detail["detail"]["name"] == action.name
-        assert "parameters" not in detail["detail"]  # exactly one copy in tools
-        assert schemas[2][action.name] == live_action.parameters
+        assert search_result["available_tools"] == [action.name]
+        assert schemas[1][action.name] == live_action.parameters
     else:
-        assert detail["status"] == "detail_error"
+        assert search_result["available_tools"] == []
+
+
+@pytest.mark.parametrize("excluded,maximum", [(False, 1), (True, 1), (False, 0)])
+def test_model_can_reissue_a_call_after_its_live_schema_is_exposed(excluded, maximum):
+    from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance
+
+    live_tool = SimpleNamespace(name="vendor__Action", description="Run action", parameters={
+        "type": "object", "properties": {"level": {"type": "integer"}}, "required": ["level"],
+    })
+    api = RAGentAugmentedAPIInstance.__new__(RAGentAugmentedAPIInstance)
+    api.tools = [live_tool]
+    api.custom_serializer = None
+    api.translations = RAGentTranslations.default("en")
+    api.async_call_tool = AsyncMock(return_value={"success": True})
+    expected_recovery = bool(maximum) and not excluded
+    rounds = []
+
+    async def send(_config, messages, tools):
+        rounds.append([tool.name for tool in tools])
+        if len(rounds) == 1:
+            yield _tool_call(live_tool.name, {"level": 3})
+        elif len(rounds) == 2:
+            api.async_call_tool.assert_not_awaited()
+            assert ("schema for" in messages[-1]["content"]["error"]) == expected_recovery
+            if expected_recovery:
+                assert tools[0].parameters == live_tool.parameters
+                yield _tool_call(live_tool.name, {"level": 3})
+            else:
+                yield "The action is unavailable."
+        else:
+            yield "Done."
+
+    agent = SimpleNamespace(
+        hass=SimpleNamespace(), subentry=SimpleNamespace(data={}),
+        entry=SimpleNamespace(translations=RAGentTranslations.default("en"),
+                              llm_backend=SimpleNamespace(async_send_chat_request=send)),
+        runtime_options={CONF_MAX_TOOL_CALL_ITERATIONS: 3, CONF_MAX_TOOLS_TO_EXTRACT: maximum,
+                         CONF_EXCLUDED_TOOLS: ["Action"] if excluded else []},
+    )
+    user_input = SimpleNamespace(text="Run the action", agent_id="agent", language="en", conversation_id="turn")
+    result = asyncio.run(ragent_module.RAGent._async_prompt_model(
+        agent, api, user_input, [], SimpleNamespace(content=[]), HistoryManager({}),
+        [], user_input.text, ContinuityContext(),
+    ))
+
+    assert result.response.error_code is None
+    assert rounds[:2] == [[], [live_tool.name] if expected_recovery else []]
+    assert api.async_call_tool.await_count == int(expected_recovery)
 
 
 @pytest.mark.parametrize("selected_api", ["none", None])
