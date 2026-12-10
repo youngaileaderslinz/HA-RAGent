@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from custom_components.ha_ragent.src.const import (
+    CONF_EXCLUDED_TOOLS,
     CONF_RETRIEVAL_METHOD,
     CONF_EMBEDDING_MODEL,
     RETRIEVAL_METHOD_AUTOMATIC,
@@ -20,6 +21,7 @@ from custom_components.ha_ragent.src.homeassistant.ragent import RAGent
 from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
+from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
@@ -263,6 +265,60 @@ def test_zero_optional_tool_limit_keeps_required_tool_without_source_queries(mon
     assert result == [required]
     database.async_get_lexical_objects.assert_not_awaited()
     database.async_retrieve_scored_objects.assert_not_awaited()
+
+
+@pytest.mark.parametrize("workflow", ["initial", "corrective"])
+@pytest.mark.parametrize("winner_score,excluded,expected", [
+    (0.90, [], True),
+    (0.81, [], False),
+    (0.90, ["Z2"], False),
+])
+def test_automatic_selection_keeps_only_an_eligible_clear_vector_winner(workflow, winner_score, excluded, expected):
+    query = "Get the grit off the rooftop solar array"
+    winner = LlmTool("Vendor__Z2", "Sweep mineral particles from photovoltaic panels.")
+    decoy = LlmTool("OtherTools__Q1", query)
+    second_decoy = LlmTool("OtherTools__Q2", f"{query} for the maintenance guide.")
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=[decoy, second_decoy, winner]),
+        async_retrieve_scored_objects=AsyncMock(return_value=[
+            ScoredResult(winner, winner_score, 1), ScoredResult(decoy, 0.80, 2),
+            ScoredResult(second_decoy, 0.76, 3),
+        ]),
+    )
+    entry = SimpleNamespace(options={CONF_EXCLUDED_TOOLS: excluded}, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}))
+    if workflow == "initial":
+        selected = asyncio.run(retriever.async_retrieve_tools(
+            [1.0, 0.0], query, minimum=1, maximum=1, retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
+        ))
+    else:
+        selected, _, _ = asyncio.run(retriever.async_retrieve_search_tools(
+            [1.0, 0.0], query, devices=[], maximum=1, retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
+        ))
+    assert selected == [winner if expected else decoy]
+
+
+@pytest.mark.parametrize("identity_query,expected", [("vendor__Exact", "vendor__Exact"), ("choose a mode", "vendor__Declared")])
+def test_corrective_selection_honors_tool_names_and_declared_capabilities(identity_query, expected):
+    exact = LlmTool("vendor__Exact", "Change an operating profile.")
+    declared = LlmTool("vendor__Declared", "Set the operating mode.", metadata=ToolMetadata(
+        canonical_action="choose_mode", supported_domains=("fan",),
+    ))
+    vector_winner = LlmTool("other__Opaque", "Run diagnostics.")
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=[exact, declared, vector_winner]),
+        async_retrieve_scored_objects=AsyncMock(return_value=[
+            ScoredResult(vector_winner, 0.95, 1), ScoredResult(declared, 0.77, 2),
+        ]),
+    )
+    entry = SimpleNamespace(options={}, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}))
+    selected, _, _ = asyncio.run(retriever.async_retrieve_search_tools(
+        [1.0, 0.0], f"{identity_query}\nchoose_mode\nfan", devices=[], maximum=1,
+        requested_capability={"action": "choose_mode", "domains": ["fan"]},
+        retrieval_method=RETRIEVAL_METHOD_AUTOMATIC, identity_query=identity_query,
+    ))
+    assert [tool.name for tool in selected] == [expected]
 
 
 @pytest.mark.parametrize("workflow", ["initial", "corrective"])

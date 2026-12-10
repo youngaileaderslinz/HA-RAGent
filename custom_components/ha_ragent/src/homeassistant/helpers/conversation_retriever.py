@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import replace
+from itertools import chain
 from typing import Any
 
 from custom_components.ha_ragent.src.const import (
@@ -181,10 +182,10 @@ class ConversationRetriever:
         return [device for device in selected if isinstance(device, Device)]
 
     async def async_retrieve_search_tools(
-        self, embedding: QueryEmbedding, query: str, *,
+        self, embedding: list[float] | QueryEmbedding, query: str, *,
         devices: list[Device | dict[str, object]], maximum: int,
         requested_capability: object = None, retrieval_method: str,
-        predicate=None, failures: list[str] | None = None,
+        predicate=None, failures: list[str] | None = None, identity_query: str | None = None,
     ) -> tuple[list[LlmTool], list[ScoredResult[LlmTool]], dict[str, dict[str, float]]]:
         """Retrieve tool candidates and diagnostics for the semantic-search tool."""
         candidate_limit = SourceRanker.adaptive_candidate_limit(maximum)
@@ -193,6 +194,9 @@ class ConversationRetriever:
             self.entry.vector_db_backend, LlmToolEmbedding, options,
             f"tools_{self.subentry_id}", embedding, candidate_limit, query=query, predicate=predicate, failures=failures,
         )
+        excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
+        scored_tools = [result for result in scored_tools if self._is_optional_tool(result.item, excluded)]
+        all_tools = [tool for tool in all_tools if self._is_optional_tool(tool, excluded)]
         ranking_evidence: dict[str, dict[str, float]] = {}
         tools = await asyncio.to_thread(
             ToolRanker.rank_tool_candidates,
@@ -201,9 +205,33 @@ class ConversationRetriever:
             requested_capability=requested_capability,
             ranking_evidence=ranking_evidence, retrieval_method=retrieval_method,
         )
-        required_names = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES)
-        tools = [tool for tool in tools if tool.name not in required_names]
-        return tools, scored_tools, ranking_evidence
+        selected = tools[:maximum]
+        if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC:
+            exact = self._exact_tool(identity_query if identity_query is not None else query, all_tools, scored_tools)
+            capability = ToolRanker.normalize_requested_capability(requested_capability)
+            required_score = bool(capability.get("action")) + 0.5 * bool(capability.get("domains"))
+            scores = ranking_evidence.get("capability", {})
+            declared = next((
+                tool for tool in chain(tools, all_tools, (result.item for result in scored_tools))
+                if scores.get(tool.name, 0.0) >= required_score
+            ), None) if required_score else None
+            preferred = {tool.name: tool for tool in (exact, declared) if tool is not None}
+            if preferred:
+                selected = [*preferred.values(), *(tool for tool in tools if tool.name not in preferred)][:maximum]
+            else:
+                selected = ToolRanker.preserve_semantic_winner(selected, scored_tools, maximum, set())
+        return selected, scored_tools, ranking_evidence
+
+    @staticmethod
+    def _is_optional_tool(tool: LlmTool, excluded: set[str]) -> bool:
+        return (tool.name not in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES and tool.name not in excluded
+                and (not excluded or tool.name.rsplit("__", 1)[-1] not in excluded))
+
+    @staticmethod
+    def _exact_tool(query: str, lexical: list[LlmTool], scored: list[ScoredResult[LlmTool]]) -> LlmTool | None:
+        name = query.strip().casefold()
+        return next((tool for tool in chain(lexical, (result.item for result in scored))
+                     if tool.name.casefold() == name), None)
     
     @staticmethod
     def _required_tools(llm_api: Any) -> list[LlmTool]:
@@ -250,11 +278,8 @@ class ConversationRetriever:
             return required_tools
 
         excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
-        omitted_names = set(RAGENT_PREFIXED_REQUIRED_TOOL_NAMES) | excluded
-        scored = [result for result in scored if result.item.name not in omitted_names
-                  and (not excluded or result.item.name.rsplit("__", 1)[-1] not in excluded)]
-        lexical = [tool for tool in lexical if tool.name not in omitted_names
-                   and (not excluded or tool.name.rsplit("__", 1)[-1] not in excluded)]
+        scored = [result for result in scored if self._is_optional_tool(result.item, excluded)]
+        lexical = [tool for tool in lexical if self._is_optional_tool(tool, excluded)]
         # Startup discovery can include tools (notably satellite timers) that
         # are unavailable to this conversation's live API. Never advertise them
         # merely because an old embedding exists.
@@ -329,8 +354,11 @@ class ConversationRetriever:
             action = tool.canonical_action
             if action and SourceRanker.match_scores(query, [action])[0] >= 0.9:
                 explicit_actions.setdefault(action, tool)
-        selected = list(explicit_actions.values())[:maximum]
-        if not explicit_actions and continuity is not None:
+        exact = self._exact_tool(query, lexical, scored)
+        preferred = [exact] if exact is not None else []
+        preferred.extend(tool for tool in explicit_actions.values() if exact is None or tool.name != exact.name)
+        selected = preferred[:maximum]
+        if not preferred and continuity is not None:
             # A room-only continuation may have no action words to retrieve.
             # Keep one successful device capability inside the existing budget;
             # an explicit current action always takes precedence over history.
@@ -354,6 +382,7 @@ class ConversationRetriever:
                         selected.append(previous)
                     break
         selected_names_in_order = {tool.name for tool in selected}
+        protected_names = selected_names_in_order.copy()
         for tool in ranked:
             if len(selected) >= maximum:
                 break
@@ -367,6 +396,8 @@ class ConversationRetriever:
             if tool.name not in known:
                 selected.append(tool)
                 known.add(tool.name)
+        if exact is None and len(explicit_actions) < 2:
+            selected = ToolRanker.preserve_semantic_winner(selected, scored, maximum, protected_names)
         _logger.log_payload(
             "retrieval.tool_exposure",
             confidence=confidence.level,

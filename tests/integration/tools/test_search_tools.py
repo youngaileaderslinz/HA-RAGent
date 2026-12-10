@@ -593,6 +593,47 @@ def test_multi_query_results_are_merged_fairly_without_duplicates() -> None:
     ]
 
 
+@pytest.mark.parametrize("mode,batch_fails", [
+    (const.RETRIEVAL_METHOD_AUTOMATIC, False),
+    (const.RETRIEVAL_METHOD_VECTOR, False),
+    (const.RETRIEVAL_METHOD_VECTOR, True),
+    (const.RETRIEVAL_METHOD_LEXICAL, False),
+])
+def test_tool_search_batches_distinct_actions_and_preserves_a_result_per_query(mode, batch_fails):
+    queries = ["Recalibrate the irrigation meter", "Turn on the light"]
+    vectors = [[1.0, 0.0], [0.0, 1.0]]
+    tools = [LlmTool("irrigation__Q7", queries[0]), LlmTool("light__Q8", queries[1])]
+    excluded = LlmTool("stale__Old", "Deprecated command")
+    embedder = SimpleNamespace(
+        async_embed_texts=AsyncMock(return_value=vectors, side_effect=RuntimeError("Batch failed") if batch_fails else None),
+        async_embed_text=AsyncMock(side_effect=vectors),
+    )
+
+    async def scored(_type, _options, _collection, embedding, _limit):
+        index = vectors.index(embedding)
+        return [ScoredResult(excluded, 0.99, 1), ScoredResult(tools[index], 0.90, 2),
+                ScoredResult(tools[1 - index], 0.70, 3)]
+
+    entry = SimpleNamespace(
+        options={const.CONF_RETRIEVAL_METHOD: mode, const.CONF_EXCLUDED_TOOLS: ["Old"]},
+        embedder_backend=embedder,
+        vector_db_backend=SimpleNamespace(
+            async_get_lexical_objects=AsyncMock(return_value=[excluded, *tools]),
+            async_retrieve_scored_objects=scored,
+        ),
+    )
+    search = _search_tool()
+    search._iter_searchable_entries = lambda: iter([(entry, "agent", SimpleNamespace(data={}), 0, 0, 1, 2)])
+    result = asyncio.run(search._async_call(SimpleNamespace(tool_args={"scope": "tools", "search_queries": queries})))
+
+    assert [candidate["name"] for candidate in _candidates(search, result, "tool")] == [tool.name for tool in tools]
+    if mode == const.RETRIEVAL_METHOD_LEXICAL:
+        embedder.async_embed_texts.assert_not_awaited()
+    else:
+        embedder.async_embed_texts.assert_awaited_once_with({}, queries)
+    assert [call.args[1] for call in embedder.async_embed_text.await_args_list] == (queries if batch_fails else [])
+
+
 def test_search_context_signature_accepts_empty_keyword_context() -> None:
     tool = _search_tool()
 

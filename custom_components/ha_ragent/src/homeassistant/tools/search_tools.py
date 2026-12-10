@@ -16,7 +16,6 @@ from homeassistant.helpers import area_registry, entity_registry, floor_registry
 from custom_components.ha_ragent.src.homeassistant.tools.base_tool import RAGentTool
 
 from custom_components.ha_ragent.src.const import (
-    CONF_EXCLUDED_TOOLS,
     CONF_MIN_DEVICES_TO_EXTRACT,
     CONF_MAX_DEVICES_TO_EXTRACT,
     CONF_MIN_TOOLS_TO_EXTRACT,
@@ -69,6 +68,7 @@ class RAGentSemanticSearchTool(RAGentTool):
             },
             probatio.Optional("search_queries", description=(
                 "Only missing device names or tool capabilities, at most four per call. "
+                "For scope=tools, use one query per action. "
                 "Split longer lists across calls. Retry unreturned_queries in smaller batches. "
                 "Capabilities align by position."
             )
@@ -386,7 +386,7 @@ class RAGentSemanticSearchTool(RAGentTool):
             )
         return cache[key]
 
-    def _batched_device_embeddings(
+    def _batched_query_embeddings(
         self, entry: Any, subentry: Any, queries: list[str],
     ) -> dict[str, QueryEmbedding]:
         """Share one lazy embedding request across distinct unresolved queries."""
@@ -402,7 +402,7 @@ class RAGentSemanticSearchTool(RAGentTool):
                 vectors = await embed_batch(config, texts)
                 return dict(zip(texts, vectors, strict=True))
             except Exception as error:
-                _logger.log_string(logging.WARNING, f"Device search embedding batch failed: {error}")
+                _logger.log_string(logging.WARNING, f"Search embedding batch failed: {error}")
                 return {}
 
         async def embed(query: str) -> list[float]:
@@ -614,7 +614,7 @@ class RAGentSemanticSearchTool(RAGentTool):
         batched = {}
         if mode != RETRIEVAL_METHOD_LEXICAL:
             unresolved = [query for query, matches in zip(queries, exact) if matches is None]
-            batched = self._batched_device_embeddings(retriever.entry, retriever.subentry, unresolved)
+            batched = self._batched_query_embeddings(retriever.entry, retriever.subentry, unresolved)
 
         async def rank(query: str) -> tuple[list[Device], list[str]]:
             embedding = batched.get(query) or self._shared_query_embedding(
@@ -803,7 +803,6 @@ class RAGentSemanticSearchTool(RAGentTool):
                 **getattr(entry, "options", {}), **subentry.data,
             }
         mode = SourceRetriever.retrieval_method(options)
-        excluded_tools = set(get_setting_value(CONF_EXCLUDED_TOOLS, options) or ())
 
         self._requested_capabilities = [capability for _, capability in pairs]
         key = opaque_id(self.entry_id, self.subentry_id, scope, mode, filters.values,
@@ -852,46 +851,50 @@ class RAGentSemanticSearchTool(RAGentTool):
                     )
                 continue
 
+            if max_tools <= 0:
+                continue
             targets = [candidate for candidate in self._candidate_context
                        if isinstance(candidate.get("name"), str) and self._device_is_exposed(candidate["name"])]
             target_filters = {"area", "floor", "state", "integration", "device_type"} & filters.values.keys()
-            if scope == "tools" and target_filters:
+            if target_filters:
                 catalog = await SourceRetriever.async_retrieve_catalog(
                     entry.vector_db_backend, DeviceEmbedding,
                     {**getattr(entry, "options", {}), **subentry.data}, f"devices_{subentry_id}", failures)
                 if failures:
                     return {"status": "retrieval_error", "error": failures[0], **metadata}
                 targets = [device for device in catalog if self._device_filter(filters, device)]
-            for query, capability in pairs:
-                if max_tools > 0:
-                    tool_query = self._tool_search_query(query, targets, capability)
-                    tool_embedding = self._shared_query_embedding(embedding_cache, entry, subentry, tool_query)
-                    tools, scored, evidence = await retriever.async_retrieve_search_tools(
-                        tool_embedding, tool_query, devices=targets, maximum=max_tools,
-                        requested_capability=capability, retrieval_method=mode,
-                        predicate=(lambda t: self._tool_filter(filters, t, [d for d in targets if isinstance(d, Device)]))
-                        if filters.values else None, failures=failures)
-                    if failures:
-                        return {"status": "retrieval_error", "error": failures[0], **metadata}
-                    _logger.log_payload("search.ranking", query=tool_query, vector=scored, evidence=evidence)
-                    exposed_tools = [tool for tool in tools if tool.name not in excluded_tools
-                                     and tool.name.rsplit("__", 1)[-1] not in excluded_tools][:max_tools]
-                    tool_name_matches.update(
-                        tool.name for tool in exposed_tools if normalized(query) == normalized(tool.name)
+            target_devices = [device for device in targets if isinstance(device, Device)]
+            predicate = (lambda tool: self._tool_filter(filters, tool, target_devices)) if filters.values else None
+            tool_queries = [self._tool_search_query(query, targets, capability) for query, capability in pairs]
+            batched = self._batched_query_embeddings(entry, subentry, tool_queries) if mode != RETRIEVAL_METHOD_LEXICAL else {}
+            for (query, capability), tool_query in zip(pairs, tool_queries, strict=True):
+                tool_embedding = batched.get(tool_query) or self._shared_query_embedding(
+                    embedding_cache, entry, subentry, tool_query,
+                )
+                tools, scored, evidence = await retriever.async_retrieve_search_tools(
+                    tool_embedding, tool_query, devices=targets, maximum=max_tools,
+                    requested_capability=capability, retrieval_method=mode,
+                    predicate=predicate, failures=failures, identity_query=query,
+                )
+                if failures:
+                    return {"status": "retrieval_error", "error": failures[0], **metadata}
+                _logger.log_payload("search.ranking", query=tool_query, vector=scored, evidence=evidence)
+                tool_name_matches.update(
+                    tool.name for tool in tools if normalized(query) == normalized(tool.name)
+                )
+                if capability:
+                    required_score = (1.0 if capability["action"] else 0.0) + (
+                        0.5 if capability["domains"] else 0.0
                     )
-                    if capability:
-                        required_score = (1.0 if capability["action"] else 0.0) + (
-                            0.5 if capability["domains"] else 0.0
-                        )
-                        capability_matches.update(
-                            tool.name for tool in exposed_tools
-                            if ToolRanker.tool_capability_compatibility(tool, capability) >= required_score
-                        )
-                    tool_batches.append([{
-                        "name": t.name, "description": t.description, "parameters": t.parameters or {},
-                        "metadata": t.metadata.to_dict() if t.metadata else {},
-                        "action": t.canonical_action, "domains": list(t.canonical_supported_domains),
-                    } for t in exposed_tools])
+                    capability_matches.update(
+                        tool.name for tool in tools
+                        if ToolRanker.tool_capability_compatibility(tool, capability) >= required_score
+                    )
+                tool_batches.append([{
+                    "name": t.name, "description": t.description, "parameters": t.parameters or {},
+                    "metadata": t.metadata.to_dict() if t.metadata else {},
+                    "action": t.canonical_action, "domains": list(t.canonical_supported_domains),
+                } for t in tools])
         devices = self._merge_query_candidates(device_batches, device_limit)
         tools = self._merge_query_candidates(tool_batches, tool_limit)
         results = [
