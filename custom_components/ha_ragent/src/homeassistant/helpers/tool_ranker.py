@@ -9,12 +9,15 @@ from custom_components.ha_ragent.src.const import (
     RETRIEVAL_METHOD_LEXICAL,
     RETRIEVAL_METHOD_VECTOR,
     TOOL_CONFIDENCE_NEAR_TIE_MARGIN,
+    TOOL_SEMANTIC_WINNER_MIN_GAP,
+    TOOL_SEMANTIC_WINNER_MIN_SCORE,
 )
 from custom_components.ha_ragent.src.homeassistant.helpers.device_ranker import DeviceRanker
 from custom_components.ha_ragent.src.homeassistant.helpers.retrieval_confidence import RetrievalConfidence
 from custom_components.ha_ragent.src.homeassistant.helpers.source_ranker import SourceRanker
 from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
 from custom_components.ha_ragent.src.models.embedding.schema_constraints import root_property_values
+from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.retrieval.confidence_assessment import ConfidenceAssessment
 from custom_components.ha_ragent.src.models.retrieval.lexical_index import lexical_index
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
@@ -230,6 +233,28 @@ class ToolRanker:
         return action_scores, broad_scores
 
     @staticmethod
+    def preserve_semantic_winner(
+        selected: list[LlmTool], vector_results: list[ScoredResult[LlmTool]], maximum: int,
+        protected_names: set[str],
+    ) -> list[LlmTool]:
+        """Keep one separated vector match within the final exposure limit."""
+        if maximum <= 0 or len(vector_results) < 2:
+            return selected
+        top, runner_up = vector_results[:2]
+        # Source retrieval orders results by normalized backend similarity.
+        if not (top.score >= TOOL_SEMANTIC_WINNER_MIN_SCORE
+                and top.score - runner_up.score >= TOOL_SEMANTIC_WINNER_MIN_GAP):
+            return selected
+        if any(tool.name == top.item.name for tool in selected):
+            return selected
+        if len(selected) < maximum:
+            return [*selected, top.item]
+        for index in range(len(selected) - 1, -1, -1):
+            if selected[index].name not in protected_names:
+                return [*selected[:index], *selected[index + 1:], top.item]
+        return selected
+
+    @staticmethod
     def rank_tool_candidates(
         vector_results: Iterable[ScoredResult[T]],
         lexical_tools: Iterable[T],
@@ -344,6 +369,8 @@ class ToolRanker:
             ranking_evidence["description_schema_lexical"] = dict(description_scores)
             ranking_evidence["fused"] = dict(fused)
             ranking_evidence["vector"] = dict(semantic_scores)
+            if requested_capability:
+                ranking_evidence["capability"] = compatibility_scores
         # Near-identical tools must not monopolize a small result window. Keep
         # the best member of each declared/observable capability first, then
         # use duplicates only to fill remaining slots.
