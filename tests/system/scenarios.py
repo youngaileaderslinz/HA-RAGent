@@ -24,6 +24,7 @@ class Entity:
     floor: str
     aliases: tuple[str, ...] = ()
     area_aliases: tuple[str, ...] = ()
+    exposed: bool = True
 
 
 @dataclass(frozen=True)
@@ -59,10 +60,10 @@ def load_fixture(root: Path = ROOT) -> dict[str, Entity]:
     aliases = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(aliases)
     tree = ast.parse((devices_path / "setup_devices.py").read_text(encoding="utf-8"))
-    floors = next(ast.literal_eval(node.value) for node in tree.body
-                  if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-                  and node.targets[0].id == "FLOORS")
-    area_floors = {area: floor for floor, areas in floors.items() for area in areas}
+    settings = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body
+                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in {"FLOORS", "ASSIST_DISABLED_DEVICES"}}
+    area_floors = {area: floor for floor, areas in settings["FLOORS"].items() for area in areas}
     result = {}
     for name, platforms in devices.items():
         if len(platforms) != 1:
@@ -70,7 +71,8 @@ def load_fixture(root: Path = ROOT) -> dict[str, Entity]:
         area = next(area for area in area_floors if name.startswith(area + " "))
         spec = platforms[0]
         result[name] = Entity(name, spec["platform"], str(spec["initial_value"]), area, area_floors[area],
-                              tuple(aliases.entity_aliases(name, area)), tuple(aliases.METADATA["areas"].get(area, ())))
+                              tuple(aliases.entity_aliases(name, area)), tuple(aliases.METADATA["areas"].get(area, ())),
+                              exposed=name not in settings["ASSIST_DISABLED_DEVICES"])
     return result
 
 
@@ -125,7 +127,7 @@ def load_scenarios(path: Path | None = None) -> list[Scenario]:
 def validate_scenarios(scenarios: list[Scenario], fixture: dict[str, Entity]) -> None:
     allowed = {"states", "speech_all", "speech_none", "readings", "comparisons", "allow_error", "memories_include", "memories_absent"}
     for scenario in scenarios:
-        expand_states(scenario.initial, fixture)
+        initial = expand_states(scenario.initial, fixture)
         if set(scenario.required) - fixture.keys():
             raise ValueError(f"{scenario.id}: unknown required fixture devices")
         for step in scenario.steps:
@@ -133,7 +135,11 @@ def validate_scenarios(scenarios: list[Scenario], fixture: dict[str, Entity]) ->
                 raise ValueError(f"{scenario.id}: wait_seconds must be a nonnegative integer")
             if set(step.checks) - allowed:
                 raise ValueError(f"{scenario.id}: unknown check fields {set(step.checks) - allowed}")
-            expand_states(step.checks.get("states", {}), fixture)
+            for name, state in expand_states(step.checks.get("states", {}), fixture).items():
+                entity = fixture[name]
+                allowed_states = state if isinstance(state, list) else [state]
+                if not entity.exposed and initial.get(name, entity.initial) not in allowed_states:
+                    raise ValueError(f"{scenario.id}: cannot change unexposed device {name}")
             for name in step.checks.get("readings", []):
                 if name not in fixture:
                     raise ValueError(f"{scenario.id}: unknown reading {name}")

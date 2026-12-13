@@ -512,6 +512,16 @@ def test_language_and_base_case_filters_show_copyable_prompts_without_credential
     assert "Schlafzimmer 3" in output
 
 
+def test_catalog_can_guard_but_never_require_changing_unexposed_devices():
+    fixture = load_fixture()
+    hidden = next(name for name, entity in fixture.items() if not entity.exposed)
+    guard = Step("Leave it unchanged", {"states": {hidden: "on"}})
+    validate_scenarios([Scenario("V01", "guard", (guard,), {hidden: "on"})], fixture)
+    change = Step("Change it", {"states": {hidden: "off"}})
+    with pytest.raises(ValueError, match="cannot change unexposed device"):
+        validate_scenarios([Scenario("V02", "change", (guard, change), {hidden: "on"})], fixture)
+
+
 def test_catalog_rejects_a_missing_translation_before_any_requests(tmp_path):
     path = tmp_path / "cases.json"
     path.write_text(json.dumps({"O01": {"title": "Incomplete", "steps": [{"text": {"en": "Turn it on"}}]}}))
