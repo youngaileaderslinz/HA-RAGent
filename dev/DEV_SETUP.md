@@ -28,9 +28,19 @@
 
 Device setup reads `HA_URL` and `HA_TOKEN` from the repository root's `.env`.
 
-### 4. Download ollama models
-1. In order to allow for proper test execution download the following models:
+### 4. Load the development models
+
+`docker compose up -d` runs `ollama-models` once Ollama is ready. It downloads Qwen3.5 4B and EmbeddingGemma on the first run. Check progress from the `dev` folder.
+
 ```sh
-ollama pull all-minilm:33m
-ollama pull qwen3:1.7b
+docker compose logs -f ollama-models
+```
+
+The llama.cpp services load GGUF builds of the same model families for the OpenAI-compatible backend. Create a new development agent to use the new embedding model with its own index.
+
+The backend integration tests also use these reference models:
+
+```sh
+docker compose exec ollama ollama pull all-minilm:33m
+docker compose exec ollama ollama pull qwen3:1.7b
 ```
