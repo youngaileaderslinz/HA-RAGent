@@ -8,6 +8,7 @@ import pytest
 from custom_components.ha_ragent.src.const import (
     CONF_EXCLUDED_TOOLS,
     CONF_RETRIEVAL_METHOD,
+    DOMAIN,
     CONF_EMBEDDING_MODEL,
     RETRIEVAL_METHOD_AUTOMATIC,
     RETRIEVAL_METHOD_LEXICAL,
@@ -20,11 +21,13 @@ from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever impo
 from custom_components.ha_ragent.src.homeassistant.ragent import RAGent
 from custom_components.ha_ragent.src.homeassistant.tools.search_tools import RAGentSemanticSearchTool
 from custom_components.ha_ragent.src.models.embedding.device import Device
+from custom_components.ha_ragent.src.models.embedding.memory import Memory
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolMetadata
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
+from custom_components.ha_ragent.src.models.retrieval.target_group import TargetGroup
 from custom_components.ha_ragent.src.models.retrieval.turn_context import TurnContext
 
 
@@ -116,6 +119,35 @@ def test_retrieval_mode_controls_sources_and_final_order(workflow, scope, mode, 
     else:
         database.async_retrieve_scored_objects.assert_awaited_once()
         embed.assert_awaited_once()
+
+
+@pytest.mark.parametrize("mode,expected", [
+    (RETRIEVAL_METHOD_LEXICAL, ["literal"]),
+    (RETRIEVAL_METHOD_VECTOR, ["semantic"]),
+    (RETRIEVAL_METHOD_AUTOMATIC, ["literal", "semantic"]),
+])
+def test_memory_recall_uses_selected_sources_and_counts_only_returned_facts(mode, expected):
+    literal = Memory("literal", "Zorax 42", "")
+    semantic = Memory("semantic", "Pevin", "")
+    embed = AsyncMock(return_value=[1.0])
+    database = SimpleNamespace(
+        async_collection_has_objects=AsyncMock(return_value=True),
+        async_get_lexical_objects=AsyncMock(return_value=[semantic, literal]),
+        async_retrieve_scored_objects=AsyncMock(return_value=[ScoredResult(semantic, 0.95, 1)]),
+        async_increment_memory_retrieval_counts=AsyncMock(),
+    )
+    subentry = SimpleNamespace(data={})
+    entry = SimpleNamespace(subentries={"agent": subentry}, vector_db_backend=database)
+    hass = SimpleNamespace(data={DOMAIN: {"entry": entry}})
+    retriever = ConversationRetriever(hass, entry, "entry", "agent", subentry)
+    result = asyncio.run(retriever.async_retrieve_memories(
+        QueryEmbedding(embed), query=literal.content, retrieval_method=mode, minimum=0, maximum=2,
+    ))
+    assert [memory.id for memory in result] == expected
+    assert database.async_get_lexical_objects.await_count == int(mode != RETRIEVAL_METHOD_VECTOR)
+    assert database.async_retrieve_scored_objects.await_count == int(mode != RETRIEVAL_METHOD_LEXICAL)
+    assert embed.await_count == int(mode != RETRIEVAL_METHOD_LEXICAL)
+    database.async_increment_memory_retrieval_counts.assert_awaited_once_with({}, "memories_agent", expected)
 
 
 def test_lexical_continuity_keeps_recent_context_without_embeddings():
@@ -240,6 +272,8 @@ def test_filtered_vector_fallback_starts_with_shortlist_and_can_expand():
     backend.async_retrieve_scored_objects.assert_awaited_once()
     assert [item.item for item in search(lambda i: 12 <= i <= 15)] == [12, 13, 14, 15]
     assert [call.args[-1] for call in backend.async_retrieve_scored_objects.await_args_list] == [4, 4, 8, 16]
+    assert search(lambda i: i > 50) == []
+    backend.async_get_lexical_objects.assert_not_awaited()
 
 
 def test_zero_optional_tool_limit_keeps_required_tool_without_source_queries(monkeypatch):
@@ -296,6 +330,79 @@ def test_automatic_selection_keeps_only_an_eligible_clear_vector_winner(workflow
             [1.0, 0.0], query, devices=[], maximum=1, retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
         ))
     assert selected == [winner if expected else decoy]
+
+
+@pytest.mark.parametrize("excluded", [False, True])
+@pytest.mark.parametrize("evidence", ["states", "schema", "ambiguous"])
+def test_previous_target_keeps_complementary_state_transition(excluded, evidence):
+    device = Device("custom.a", "Qorva", "", "", domain=["custom"])
+    def operation(name, state, domain="custom"):
+        fields = {"entity_id": {"type": "string"}}
+        if name == "VendorC" and evidence != "ambiguous":
+            fields["profile"] = {"type": "string"}
+        return LlmTool(name, "", parameters={"properties": fields}, metadata=ToolMetadata(
+            canonical_action=f"phase_{name[-1].lower()}", is_domain_aware=True, supported_domains=(domain,),
+            expected_states=(state,) if evidence == "states" else (),
+        ))
+
+    previous = operation("VendorA", "alpha")
+    alternative = operation("VendorB", "beta")
+    noise = [LlmTool(f"Option{i}", "Zenix") for i in range(5)]
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=[
+            *noise, previous, operation("VendorC", "alpha"), operation("VendorD", "beta", "other"), alternative,
+        ]),
+        async_retrieve_scored_objects=AsyncMock(return_value=[ScoredResult(noise[0], 0.99, 1)]),
+    )
+    options = {CONF_EXCLUDED_TOOLS: [alternative.name] if excluded else []}
+    entry = SimpleNamespace(options=options, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}))
+    group = TargetGroup(entities=(device.id,), tool=previous.name)
+    continuity = ContinuityContext(latest_target_groups=(group,), target_groups=[(group, 1.0)])
+
+    async def retrieve():
+        return await retriever.async_retrieve_tools(
+            [1.0], "Zenix", minimum=2, maximum=2, retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
+            continuity=continuity, device_task=asyncio.create_task(asyncio.sleep(0, result=[device])),
+        )
+
+    expected = noise[0] if excluded or evidence == "ambiguous" else alternative
+    if excluded and evidence == "ambiguous":
+        expected = operation("VendorC", "alpha")
+    assert asyncio.run(retrieve()) == [previous, expected]
+
+
+@pytest.mark.parametrize("query", ["Atrium Louver", "Reverse it"])
+def test_target_services_recover_declared_actions_within_tool_budget(query):
+    device = Device("custom.a", "Atrium Louver", "Atrium", "", domain=["custom"], services=["tilt"])
+    matching = LlmTool("VendorX", "Adjust slats", metadata=ToolMetadata(
+        canonical_action="tilt", is_domain_aware=True, supported_domains=("custom",),
+    ))
+    incompatible = LlmTool("VendorY", "Adjust slats", metadata=ToolMetadata(
+        canonical_action="tilt", is_domain_aware=True, supported_domains=("other",),
+    ))
+    decoys = [LlmTool(f"Option{i}", "Atrium Louver report") for i in range(4)]
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=[*decoys, incompatible, matching]),
+        async_retrieve_scored_objects=AsyncMock(return_value=[
+            ScoredResult(tool, 0.98 - i * 0.1, i + 1) for i, tool in enumerate(decoys)
+        ]),
+    )
+    entry = SimpleNamespace(options={}, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}))
+
+    async def retrieve():
+        continuity = ContinuityContext()
+        if query == "Reverse it":
+            group = TargetGroup(entities=(device.id,))
+            continuity = ContinuityContext(latest_target_groups=(group,), target_groups=[(group, 1.0)])
+        return await retriever.async_retrieve_tools(
+            [1.0, 0.0], query, minimum=2, maximum=2, retrieval_method=RETRIEVAL_METHOD_AUTOMATIC,
+            continuity=continuity,
+            device_task=asyncio.create_task(asyncio.sleep(0, result=[device])),
+        )
+
+    assert set(tool.name for tool in asyncio.run(retrieve())) == {matching.name, decoys[0].name}
 
 
 @pytest.mark.parametrize("identity_query,expected", [("vendor__Exact", "vendor__Exact"), ("choose a mode", "vendor__Declared")])

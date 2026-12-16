@@ -1,34 +1,60 @@
 """Exercise multilingual target selection through the full retrieval pipeline."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
-from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
 from custom_components.ha_ragent.src.models.retrieval.target_group import TargetGroup
+from tests.integration.retrieval.automatic import retrieve
 
 
-def retrieve(query, devices, continuity=None, maximum=2):
-    # Deliberately misleading semantic evidence: metadata must repair it.
-    backend = SimpleNamespace(
-        async_get_lexical_objects=AsyncMock(return_value=devices),
-        async_retrieve_scored_objects=AsyncMock(return_value=[
-            ScoredResult(device, 0.99 - index * 0.2, index + 1)
-            for index, device in enumerate(devices)
-        ]),
-    )
-    retriever = ConversationRetriever(None, SimpleNamespace(options={}, vector_db_backend=backend),
-                                       "entry", "agent", SimpleNamespace(data={}))
-    selected = asyncio.run(retriever.async_retrieve_devices(
-        [1.0, 0.0], query, minimum=1, maximum=maximum,
-        continuity=continuity or ContinuityContext(), retrieval_method="automatic",
-    ))
-    return retriever, selected
+@pytest.mark.parametrize("query", [
+    "Give me the temperatures in the Living Room, Office, Bedroom 1, Bedroom 3 and Garage.",
+    "Nenne die Temperaturen in Wohnzimmer, Büro, Schlafzimmer 1, Schlafzimmer 3 und Garage.",
+])
+def test_five_readings_leave_one_room_missing_with_four_slots(query):
+    rooms = [("Living Room", "Wohnzimmer"), ("Office", "Büro"), ("Bedroom 1", "Schlafzimmer 1"),
+             ("Bedroom 3", "Schlafzimmer 3"), ("Garage", "Garage"), ("Kitchen", "Küche")]
+    devices = [Device(f"sensor.temp_{i}", f"{room} Temperature Sensor", room, "Ground",
+                      domain=["sensor"], aliases=["Temperatur"], area_aliases=[alias],
+                      unit_of_measurement="°C") for i, (room, alias) in enumerate(rooms)]
+    retriever, selected = retrieve(query, devices, maximum=4)
+    assert len(selected) == 4
+    assert not retriever.additional_readings
+    assert {d.id for d in selected} < {d.id for d in devices[:5]}
+    assert retriever.missing_requested_areas == {
+        d.area_name.casefold() for d in devices[:5] if d not in selected
+    }
+
+
+def test_mixed_measurements_share_one_ceiling():
+    rooms = [f"Zone {i}" for i in range(1, 15)]
+    devices = [Device(f"sensor.room_{i}", f"{room} {kind}", room, "Ground",
+                      domain=["sensor"], unit_of_measurement=unit)
+               for i, room in enumerate(rooms)
+               for kind, unit in [("Humidity", "%") if i % 2 else ("Temperature", "°C")]]
+    query = "Give the temperatures and humidity readings in " + ", ".join(rooms)
+    retriever, selected = retrieve(query, devices, maximum=4)
+    assert len(selected) == 4
+    assert not retriever.additional_readings
+    assert len(retriever.missing_requested_areas) == 10
+
+
+@pytest.mark.parametrize("query", [
+    "Read the humidity in Zone 1 and 3.",
+    "Wie hoch ist die Luftfeuchtigkeit in Bereich 1 und 3?",
+])
+def test_numbered_area_list_keeps_the_requested_measurement(query):
+    sensors = [
+        Device(f"sensor.zone_{n}", f"Zone {n} Humidity", f"Zone {n}", "Ground",
+               domain=["sensor"], aliases=["Humidity", "Luftfeuchtigkeit"], area_aliases=[f"Bereich {n}"])
+        for n in (1, 2, 3)
+    ]
+    other = Device("fan.zone_1", "Zone 1 Fan", "Zone 1", "Ground", domain=["fan"], area_aliases=["Bereich 1"])
+    _, selected = retrieve(query, [other, *sensors])
+    assert {item.id for item in selected} == {sensors[0].id, sensors[2].id}
 
 
 @pytest.mark.parametrize("query", [
@@ -98,3 +124,70 @@ def test_compound_request_retains_scoped_names_and_a_unique_nickname_together(qu
                           domain=["sensor"]) for i in range(3)]
     _, selected = retrieve(query, [*distractors, *targets], maximum=4)
     assert {device.id for device in selected} == {device.id for device in targets}
+
+
+@pytest.mark.parametrize(("minimum", "maximum", "available", "count"), [
+    (2, 10, 4, 2), (2, 10, 1, 1), (3, 1, 4, 1), (2, 0, 4, 0),
+])
+def test_weak_matches_fill_only_distinct_eligible_slots(minimum, maximum, available, count):
+    devices = [Device(f"light.item_{i}", f"Fixture {i}", None, None, domain=["light"])
+               for i in range(6)]
+    allowed = devices[-available:]
+    retriever, selected = retrieve(
+        "Zyxwvu", devices + devices, minimum=minimum, maximum=maximum,
+        predicate=lambda device: device in allowed,
+    )
+    assert len(selected) == len({device.id for device in selected}) == count
+    assert all(device in allowed for device in selected)
+    assert not retriever.additional_readings
+    if maximum == 0:
+        results = asyncio.run(retriever.async_retrieve_search_devices(
+            [1.0, 0.0], "Zyxwvu", minimum=3, maximum=3, retrieval_method="automatic",
+        ))
+        assert len({device.id for device in results}) == 3
+
+
+@pytest.mark.parametrize("query", ["Make it brighter", "Mach sie heller", "Sube el brillo"])
+def test_brightness_keeps_latest_lamp_without_expanding_for_older_actions(query):
+    lamps = [Device(f"light.lamp_{i}", f"Lamp {i}", None, None, domain=["light"]) for i in range(6)]
+    latest = TargetGroup(entities=(lamps[-1].id,))
+    old = TargetGroup(entities=(lamps[0].id,))
+    context = ContinuityContext(latest_target_groups=(latest,), target_groups=[(latest, 1), (old, 0.4)],
+                                entities={lamps[-1].id: 1, lamps[0].id: 0.4})
+    _, selected = retrieve(query, lamps, context, maximum=10)
+    assert selected == [lamps[-1]]
+
+
+@pytest.mark.parametrize("query", ["Which was warmer?", "Wo war es wärmer?"])
+def test_comparison_outlasts_intervening_action(query):
+    lamp = Device("light.desk", "Desk Lamp", "Office", "", domain=["light"])
+    sensors = [Device(f"sensor.temp_{i}", f"{room} Temperature", room, "", domain=["sensor"])
+               for i, room in enumerate(("Office", "Kitchen"))]
+    group = TargetGroup(entities=(lamp.id,))
+    history = ("Office temperature?", "Kitchen temperature?", "Turn on Desk Lamp")
+    context = ContinuityContext(requests=history, related_requests=history[:2], entities={lamp.id: 1},
+                                latest_target_groups=(group,), target_groups=[(group, 1)])
+    retriever, selected = retrieve(query, [lamp, *sensors], context)
+    assert {d.id for d in selected} == {d.id for d in sensors}
+    assert retriever.reading_reference_devices == selected
+    assert retriever.follow_up_devices == []
+
+
+@pytest.mark.parametrize("query", ["Humidity?", "Luftfeuchtigkeit?"])
+def test_explicit_measurement_overrides_previous_lamp(query):
+    lamp = Device("light.desk", "Desk Lamp", "Office", "", domain=["light"])
+    sensor = Device("sensor.moisture", "Office Humidity", "Office", "", domain=["sensor"],
+                    aliases=["Luftfeuchtigkeit"], device_class="humidity")
+    group = TargetGroup(entities=(lamp.id,))
+    context = ContinuityContext(latest_target_groups=(group,), target_groups=[(group, 1)], entities={lamp.id: 1})
+    _, selected = retrieve(query, [lamp, sensor], context, maximum=1)
+    assert selected == [sensor]
+
+
+def test_independent_service_and_measurement_in_different_rooms():
+    office, kitchen = [Device(f"sensor.{room.lower()}", f"{room} Humidity", room, "",
+                             domain=["sensor"], device_class="humidity") for room in ("Office", "Kitchen")]
+    cover = Device("cover.kitchen", "Kitchen Unit", "Kitchen", "", domain=["cover"],
+                   services=["cover.open_cover"])
+    _, selected = retrieve("Humidity in Office and open cover in Kitchen", [kitchen, office, cover])
+    assert {d.id for d in selected} == {office.id, cover.id}

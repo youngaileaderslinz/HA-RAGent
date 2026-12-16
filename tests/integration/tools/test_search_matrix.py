@@ -75,7 +75,7 @@ def search_environment(monkeypatch):
 @pytest.mark.parametrize("form", ("ids", "names", "aliases", "descriptions"))
 @pytest.mark.parametrize("mode", (const.RETRIEVAL_METHOD_AUTOMATIC, const.RETRIEVAL_METHOD_LEXICAL,
                                   const.RETRIEVAL_METHOD_VECTOR))
-@pytest.mark.parametrize("limit", (1, 2, 4))
+@pytest.mark.parametrize("limit", (1, 2, 4, 10))
 @pytest.mark.parametrize("scope", ("all", "hidden_entity", "state_filter"))
 def test_search_matrix(search_environment, form, mode, limit, scope):
     tool, settings, devices, states, visibility, variants, embedder = search_environment

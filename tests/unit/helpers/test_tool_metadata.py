@@ -69,7 +69,7 @@ def test_runtime_converted_tool_keeps_canonical_metadata(monkeypatch) -> None:
     assert converted.metadata.expected_states == ("idle",)
 
 
-def test_native_intent_tool_gets_production_capability_metadata() -> None:
+def test_native_intent_action_does_not_imply_undeclared_states() -> None:
     tool = SimpleNamespace(
         name="intent__HassTurnOn",
         intent_type="HassTurnOn",
@@ -79,7 +79,7 @@ def test_native_intent_tool_gets_production_capability_metadata() -> None:
     metadata = ToolExtractor.extract_tool_metadata(tool, {"properties": {}})
 
     assert metadata.canonical_action == "turn_on"
-    assert metadata.expected_states == ("on",)
+    assert metadata.expected_states == ()
 
 
 def test_extract_tool_metadata_extracts_domain_enums_directly() -> None:

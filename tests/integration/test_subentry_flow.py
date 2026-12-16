@@ -19,6 +19,8 @@ from custom_components.ha_ragent.src.const import (
     CONF_EXCLUDED_TOOLS,
     CONF_LLM_BACKEND_TYPE,
     CONF_LLM_MODEL,
+    CONF_MAX_DEVICES_TO_EXTRACT,
+    CONF_MIN_DEVICES_TO_EXTRACT,
     CONF_MAX_MEMORIES_TO_EXTRACT,
     CONF_MAX_TOKENS,
     CONF_MAX_TOOL_CALL_ITERATIONS,
@@ -32,9 +34,12 @@ from custom_components.ha_ragent.src.homeassistant import subentry_flow, ui_sche
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 
-@pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_RECONFIGURE])
+@pytest.mark.parametrize("source,maximum", [
+    (SOURCE_USER, None), (SOURCE_RECONFIGURE, None),
+    (SOURCE_RECONFIGURE, 4), (SOURCE_RECONFIGURE, 0),
+])
 @pytest.mark.parametrize("backend", [BACKEND_LLM_TYPE_OLLAMA, BACKEND_LLM_TYPE_OPENAI_COMPATIBLE])
-def test_model_parameter_sections_save_flat_settings(monkeypatch, tmp_path, source, backend):
+def test_model_parameter_sections_save_flat_settings(monkeypatch, tmp_path, source, maximum, backend):
     existing = {
         CONF_EMBEDDING_MODEL: "embed-model",
         CONF_LLM_MODEL: "chat-model",
@@ -45,6 +50,8 @@ def test_model_parameter_sections_save_flat_settings(monkeypatch, tmp_path, sour
         CONF_ALLOW_QUESTIONS: False,
         CONF_EXCLUDED_TOOLS: ["ExcludedTool"],
     }
+    if maximum is not None:
+        existing[CONF_MAX_DEVICES_TO_EXTRACT] = maximum
     subentry = SimpleNamespace(data=existing, title="Agent")
     entry = SimpleNamespace(
         state=ConfigEntryState.LOADED,
@@ -119,6 +126,8 @@ def test_model_parameter_sections_save_flat_settings(monkeypatch, tmp_path, sour
         assert saved[CONF_EXCLUDED_TOOLS] == ["ExcludedTool"]
         assert saved[CONF_CONTEXT_LENGTH] == 4096
 
+    assert saved[CONF_MIN_DEVICES_TO_EXTRACT] == 2
+    assert saved[CONF_MAX_DEVICES_TO_EXTRACT] == (10 if maximum is None else maximum)
     assert saved[CONF_EMBEDDING_MODEL] == "embed-model"
     assert saved[CONF_LLM_MODEL] == "chat-model"
     assert saved[CONF_MAX_TOKENS] == 1024

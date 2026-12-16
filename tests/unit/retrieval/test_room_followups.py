@@ -134,6 +134,31 @@ def test_numeric_settings_do_not_fuzzily_select_another_numbered_device():
     assert DeviceRanker.device_target_score("Set the lamp to 5 percent", lamp) < 0.9
 
 
+@pytest.mark.parametrize("query", ["Set lamps in Zone 1 to 3%", "Set lamps in Zone 1 to 3.5"])
+def test_numeric_settings_do_not_extend_the_room_list(query):
+    lamps = [device(f"light.zone_{n}", f"Zone {n} Lamp", f"Zone {n}", aliases=("Lamp",)) for n in (1, 3)]
+    confidence = ConfidenceAssessment("low", candidate_scores=tuple((lamp.id, 0.9) for lamp in lamps))
+    selected = DeviceRanker.select_device_candidates(query, lamps, 1, 2, confidence, preferred_areas={"zone 1"})
+    assert selected == lamps[:1]
+
+
+def test_numbered_area_list_survives_another_fully_named_device():
+    records = [
+        device("fan.bath", "Bathroom Fan", "Bathroom", "fan", aliases=("Fan",)),
+        device("sensor.bath", "Bathroom Temperature", "Bathroom", "sensor"),
+        device("fan.a", "Bedroom 1 Fan", "Bedroom 1", "fan", aliases=("Fan",)),
+        device("fan.b", "Bedroom 2 Fan", "Bedroom 2", "fan", aliases=("Fan",)),
+    ]
+    confidence = ConfidenceAssessment("low", candidate_scores=tuple(
+        (record.id, score) for record, score in zip(records, (0.98, 0.9, 0.62, 0.6), strict=True)
+    ))
+    selected = DeviceRanker.select_device_candidates(
+        "Start the fans in bedrooms 1 and 2. Keep the bathroom fan off.",
+        records, 1, 3, confidence, preferred_areas={"bathroom"},
+    )
+    assert [item.id for item in selected] == ["fan.bath", "fan.a", "fan.b"]
+
+
 def test_scoped_cover_survives_a_higher_semantic_score_for_a_sensor():
     records = [
         device("fan.kitchen", "Kitchen Extractor Fan", "Kitchen", "fan"),
@@ -279,6 +304,77 @@ def test_unique_registered_nickname_is_retained_without_a_literal_room_name():
     selected = DeviceRanker.select_device_candidates("Öffne das Garagentor", records, 2, 4, confidence)
     assert door in selected
     assert len(selected) == 4
+
+
+@pytest.mark.parametrize("other_score, expected", [(0.86, "relay.b2"), (0.72, "meter.a")])
+def test_room_winners_break_close_domain_ties_only(other_score, expected):
+    records = [
+        device("relay.a", "Alpha East", "Alpha", "relay"),
+        device("relay.b", "Beta East", "Beta", "relay"),
+        device("meter.a", "Alpha Meter", "Alpha", "meter"),
+        device("relay.b2", "Beta West", "Beta", "relay"),
+    ]
+    confidence = ConfidenceAssessment("low", candidate_scores=tuple(
+        (record.id, score) for record, score in zip(records, (0.96, 0.94, 0.91, other_score), strict=True)
+    ))
+    selected = DeviceRanker.select_device_candidates(
+        "Alpha Beta", records, 1, 3, confidence, preferred_areas={"alpha", "beta"},
+    )
+    assert [record.id for record in selected] == ["relay.a", "relay.b", expected]
+
+
+def test_matching_measurements_do_not_pull_in_unrelated_room_controls():
+    records = [
+        device("sensor.a", "Alpha Temperature", "Alpha", "sensor"),
+        device("sensor.b", "Beta Temperature", "Beta", "sensor"),
+        device("relay.b", "Beta Relay", "Beta", "relay"),
+    ]
+    for measurement in records[:2]:
+        measurement.unit_of_measurement = "°C"
+    confidence = ConfidenceAssessment("low", candidate_scores=tuple(
+        (record.id, score) for record, score in zip(records, (0.95, 0.94, 0.91), strict=True)
+    ))
+    selected = DeviceRanker.select_device_candidates(
+        "Temperature in Alpha + Beta", records, 1, 3, confidence, preferred_areas={"alpha", "beta"},
+    )
+    assert selected == records[:2]
+
+
+def test_confidence_backfill_respects_area_and_domain():
+    records = [
+        device("relay.a", "Alpha East", "Alpha", "relay"),
+        device("meter.a", "Alpha Meter", "Alpha", "meter"),
+        device("relay.b", "Beta East", "Beta", "relay"),
+    ]
+    confidence = ConfidenceAssessment("low", candidate_scores=tuple((item.id, 0.9) for item in records))
+    selected = DeviceRanker.select_device_candidates(
+        "Alpha", records, 1, 3, confidence, preferred_areas={"alpha"}, preferred_domains={"relay"},
+    )
+    assert selected == records[:1]
+
+
+def test_shared_domain_can_resolve_a_room_tie_but_not_a_clear_mixed_request():
+    records = [
+        device("relay.a", "Alpha East", "Alpha", "relay"),
+        device("relay.a2", "Alpha West", "Alpha", "relay"),
+        device("meter.b", "Beta Meter", "Beta", "meter"),
+        device("relay.b", "Beta East", "Beta", "relay"),
+    ]
+    for score, expected in [(0.87, "relay.b"), (0.78, "meter.b")]:
+        confidence = ConfidenceAssessment("low", candidate_scores=tuple(
+            (record.id, value) for record, value in zip(records, (0.98, 0.94, 0.89, score), strict=True)
+        ))
+        selected = DeviceRanker.select_device_candidates(
+            "Alpha Beta", records, 1, 3, confidence, preferred_areas={"alpha", "beta"},
+        )
+        assert [record.id for record in selected] == ["relay.a", expected, "relay.a2"]
+
+
+def test_unique_alias_uses_free_slot_before_displacing_another_target():
+    first = device("relay.a", "Alpha East", "Alpha", "relay")
+    second = device("relay.b", "Beta West", "Beta", "relay", aliases=("Nova",))
+    confidence = ConfidenceAssessment("high", candidate_scores=((first.id, 0.95), (second.id, 0.01)))
+    assert DeviceRanker.select_device_candidates("Alpha + Nova", [first, second], 1, 2, confidence) == [first, second]
 
 
 def test_shared_type_alias_does_not_override_the_normal_confidence_order():

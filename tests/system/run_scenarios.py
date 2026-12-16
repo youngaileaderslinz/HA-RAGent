@@ -181,14 +181,17 @@ def snapshot(api, entities):
     return {name: by_id[entity_id] for name, entity_id in entities.items()}
 
 
-def state_differences(actual, expected):
-    errors = []
+def mismatched_states(actual, expected):
     for name, value in expected.items():
         allowed = value if isinstance(value, list) else [value]
         observed = actual[name]["state"]
         if observed not in allowed:
-            errors.append(f"{name}: expected {allowed}, got {observed}")
-    return errors
+            yield name, allowed, observed
+
+
+def state_differences(actual, expected):
+    return [f"{name}: expected {allowed}, got {observed}"
+            for name, allowed, observed in mismatched_states(actual, expected)]
 
 
 def poll_states(api, entities, expected, timeout=15):
@@ -331,6 +334,10 @@ def run_scenario(api, scenario: Scenario, fixture, entities, agent_id, state_tim
             expected.update(expand_states(step.checks.get("states", {}), fixture))
             current, differences = poll_states(api, entities, expected, state_timeout)
             turn["states"] = {name: state["state"] for name, state in current.items()}
+            turn["state_mismatches"] = {
+                name: {"entity_id": entities[name], "expected": expected[name], "actual": observed}
+                for name, _, observed in mismatched_states(current, expected)
+            }
             turn["errors"].extend(differences)
             turn["errors"].extend(speech_checks(speech, step.checks, current, fixture))
             if "memories_include" in step.checks or "memories_absent" in step.checks:

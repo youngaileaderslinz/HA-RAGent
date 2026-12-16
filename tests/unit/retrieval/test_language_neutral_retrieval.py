@@ -74,6 +74,29 @@ def test_registered_aliases_rank_without_language_dictionary(query, name):
     assert DeviceRanker.device_target_score(query, device) > DeviceRanker.device_target_score(query, unrelated)
 
 
+@pytest.mark.parametrize("scope,mode", [
+    ("device", RETRIEVAL_METHOD_LEXICAL),
+    ("device", RETRIEVAL_METHOD_AUTOMATIC),
+    ("tool", RETRIEVAL_METHOD_LEXICAL),
+])
+def test_shared_field_ties_use_other_query_terms(scope, mode):
+    query = "Qorva Zenix"
+    if scope == "device":
+        other = Device("x.aaa", "Miral", "Qorva", "")
+        target = Device("x.zzz", "Zenix", "Qorva", "")
+        ranked = SourceRanker.rank_scored_candidates(
+            [], [other, target], query, lambda device: device.id, DeviceRanker.text_parts,
+            1, retrieval_method=mode,
+        )
+    else:
+        other = LlmTool("Aaa", "Qorva")
+        target = LlmTool("Zenix", "Qorva")
+        ranked = ToolRanker.rank_tool_candidates(
+            [], [other, target], query, [], 1, retrieval_method=mode,
+        )
+    assert ranked == [target]
+
+
 def test_unknown_tool_compatibility_is_neutral_even_with_an_english_name():
     tool = LlmTool("HassLock", "Lock a door", parameters={})
     signals = ToolRanker.tool_ranking_signals(tool, "Licht einschalten", [{"domain": ["light"]}])
@@ -157,6 +180,14 @@ def test_lexical_statistics_and_cache_follow_the_metadata_snapshot():
     assert lexical_index(documents) is index
     assert lexical_index((("renamed",),)) is not index
     assert index.scores("unrelatedxyz") == [0, 0, 0]
+
+
+def test_shared_fields_retain_frequency_and_score_each_owner():
+    index = lexical_index((("Zenix", "Qorva"), ("Zenix",), ("Pevin",)))
+    assert index.idf["w:zenix"] < index.idf["w:qorva"]
+    assert index.scores("Zenix") == pytest.approx([1.0, 1.0, 0.0])
+    combined = index.scores("Zenix Qorva")
+    assert combined[0] > combined[1] > combined[2]
 
 
 def test_vector_order_does_not_rebuild_local_index():
@@ -285,6 +316,32 @@ def test_automatic_mode_uses_vector_when_local_identity_is_ambiguous():
     assert lexical == duplicate_devices
     embedding.assert_awaited_once()
     vector_result.assert_awaited_once()
+
+
+def test_automatic_overlaps_independent_source_reads():
+    async def run():
+        catalog_started = asyncio.Event()
+        vector_started = asyncio.Event()
+
+        async def catalog(*args):
+            catalog_started.set()
+            await vector_started.wait()
+            return ["a"]
+
+        async def vector(*args):
+            vector_started.set()
+            await catalog_started.wait()
+            return [ScoredResult("b", 0.8, 1)]
+
+        backend = SimpleNamespace(async_get_lexical_objects=catalog, async_retrieve_scored_objects=vector)
+        async with asyncio.timeout(2):
+            results, items = await SourceRetriever.async_retrieve_sources(
+                backend, str, {}, "items", [1.0], 1,
+            )
+        assert items == ["a"]
+        assert [hit.item for hit in results] == ["b"]
+
+    asyncio.run(run())
 
 
 def test_devices_tools_and_memory_share_one_concurrent_embedding():

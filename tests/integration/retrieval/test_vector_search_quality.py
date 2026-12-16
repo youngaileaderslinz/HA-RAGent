@@ -48,28 +48,20 @@ def test_faiss_uses_cosine_similarity(hass: HomeAssistant) -> None:
     ])
 
     assert backend._indices[collection].metric_type == faiss.METRIC_INNER_PRODUCT
-    result = backend._query_scored_devices(collection, [1.0, 0.0], 1)
-    assert result[0][0]["name"] == "aligned"
-
-
-def test_faiss_returns_normalized_vector_scores(hass: HomeAssistant) -> None:
-    backend = _backend(hass)
-    tool = LlmTool(name="aligned", description="", parameters={})
-    backend._save_device_embeddings("tools", [LlmToolEmbedding(tool, [1.0, 0.0])])
-
     result = hass.loop.run_until_complete(
         backend.async_retrieve_scored_objects(
             LlmToolEmbedding,
             {},
-            "tools",
-            [1.0, 0.0],
-            1,
+            collection,
+            [3.0, 0.0],
+            2,
         )
     )
 
-    assert result[0].item == tool
-    assert result[0].score == 1.0
-    assert result[0].rank == 1
+    assert [entry.item for entry in result] == [aligned, nearby]
+    assert [entry.rank for entry in result] == [1, 2]
+    # Public retrieval maps cosine similarity from [-1, 1] to [0, 1].
+    assert [entry.score for entry in result] == pytest.approx([1.0, (1 + 2 ** -0.5) / 2])
 
 
 def test_tool_embedding_includes_parameter_schema() -> None:
