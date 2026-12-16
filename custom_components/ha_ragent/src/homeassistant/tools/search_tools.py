@@ -74,12 +74,11 @@ class RAGentSemanticSearchTool(RAGentTool):
             )
             ): probatio.All([str], probatio.Length(min=1, max=RAGENT_MAX_SEARCH_QUERIES)),
             probatio.Optional("capabilities", description=(
-                "One hint/query in order; {} for no hint. Without search_queries, one context hint. "
-                "E.g. {action:turn_on,domain:light}."
+                "One action and/or domain hint per query in order. Use {} for no hint. Without search_queries, one context hint."
             )
             ): probatio.All(
                 [{
-                    probatio.Optional("action", description="Stable canonical action ID, e.g. turn_on."): str,
+                    probatio.Optional("action", description="Stable canonical action ID."): str,
                     probatio.Optional("domain", description="HA domain(s)."): probatio.Any(str, [str]),
                 }],
                 probatio.Length(min=1, max=RAGENT_MAX_SEARCH_QUERIES),
@@ -908,6 +907,17 @@ class RAGentSemanticSearchTool(RAGentTool):
         ]
         response = {"status": "ok" if results else "no_matches", "search_id": key, "mode": mode,
                     "results": results, **metadata}
+        if devices and mode == RETRIEVAL_METHOD_AUTOMATIC:
+            # Show only a literal user-supplied alias, keeping unrelated
+            # registry aliases out of the model's compact search results.
+            request = f" {SourceRanker.normalize(self._latest_request)} "
+            for record, device in zip(results, devices):
+                matched = max((
+                    alias for alias in device.get("aliases", ())
+                    if alias and f" {SourceRanker.normalize(alias)} " in request
+                ), key=len, default="")
+                if matched and normalized(matched) != normalized(record["name"]):
+                    record["matched_alias"] = matched[:160]
         if devices and len(device_queries) > 1:
             returned = {device["name"] for device in devices}
             unreturned_queries = [

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from itertools import chain
 from typing import Any
@@ -46,6 +47,7 @@ class ConversationRetriever:
         self.missing_requested_areas: set[str] = set()
         self.follow_up_devices: list[Device] = []
         self.reading_reference_devices: list[Device] = []
+        self.additional_readings: list[Device] = []
 
     def _options(self, retrieval_method: str) -> dict:
         """Make the mode explicit at the retrieval boundary."""
@@ -56,17 +58,23 @@ class ConversationRetriever:
         }
 
     async def async_retrieve_devices(
-        self, embedding: list[float] | QueryEmbedding, query: str, *,
+        self, embedding: list[float] | QueryEmbedding | None, query: str, *,
         minimum: int, maximum: int, continuity: ContinuityContext,
         retrieval_method: str, current_area: str = "", current_floor: str = "",
+        predicate: Callable[[Device], bool] | None = None,
     ) -> list[Device]:
         """Return device candidates in the supplied retrieval mode."""
+        self.additional_readings = []
+        self.missing_requested_areas = set()
+        self.follow_up_devices = []
+        self.reading_reference_devices = []
         try:
             minimum = max(0, int(minimum))
             maximum = max(0, int(maximum))
         except (TypeError, ValueError, OverflowError):
             return []
-        limit = max(minimum, maximum)
+        minimum = min(minimum, maximum)
+        limit = maximum
         if limit <= 0:
             return []
         options = self._options(retrieval_method)
@@ -80,10 +88,23 @@ class ConversationRetriever:
             _logger.log_string(logging.ERROR, f"Error retrieving devices from vector DB: {err}")
             return []
 
+        # Filter after the parallel source reads so both routes share one
+        # eligibility check per entity without serializing embedding and catalog I/O.
+        if predicate is not None:
+            candidates = {device.id: device for device in chain(lexical, (hit.item for hit in scored))}
+            eligible = {key for key, device in candidates.items() if predicate(device)}
+            lexical = [device for device in lexical if device.id in eligible]
+            scored = [hit for hit in scored if hit.item.id in eligible]
+
         query_areas = DeviceRanker.requested_areas(
             query, [*lexical, *(result.item for result in scored)], current_floor,
         ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else set()
         catalog = [*lexical, *(result.item for result in scored)]
+        # Widen internal ranking for compound requests without increasing the
+        # configured number of device candidates in the model's context.
+        room_budget = len(query_areas)
+        if room_budget > limit:
+            candidate_limit = SourceRanker.adaptive_candidate_limit(room_budget)
         analogues = DeviceRanker.room_followup_candidates(
             query, catalog, continuity.latest_target_groups, query_areas, continuity.requests,
         ) if retrieval_method == RETRIEVAL_METHOD_AUTOMATIC else []
@@ -114,8 +135,8 @@ class ConversationRetriever:
         def preserve_score(device: Device) -> float:
             if query_areas and not location(device):
                 return 0.0
-            if device.id in analogue_ids or device.id in reading_reference_ids:
-                return 1.0
+            if analogue_ids or reading_reference_ids:
+                return float(device.id in analogue_ids or device.id in reading_reference_ids)
             return continuity.successful_target_score(device)
 
         evidence: dict[str, dict[str, float]] = {}
@@ -130,21 +151,63 @@ class ConversationRetriever:
         )
         if retrieval_method != RETRIEVAL_METHOD_AUTOMATIC:
             return ranked[:limit]
+        group = DeviceRanker.group_matches(query, catalog, query_areas)
+        if group:
+            # Recover group members displaced by misleading vector hits.
+            missing = group.difference(device.id for device in ranked)
+            for device in catalog:
+                if len(group) - len(missing) >= limit or not missing:
+                    break
+                if device.id in missing:
+                    ranked.append(device)
+                    missing.remove(device.id)
+        compound = DeviceRanker.compound_matches(query, ranked, query_areas)
+        capable = DeviceRanker.capability_matches(query, ranked, query_areas)
         confidence = DeviceRanker.device_search_confidence(
             ranked, scored, query=query, key=lambda device: device.id,
             text_parts=DeviceRanker.text_parts,
-            structured_scores={"identity_metadata": identity, "area_floor": location},
+            structured_scores={
+                "identity_metadata": identity, "area_floor": location,
+                "capability": lambda device: float(device.id in capable),
+            },
             continuity_score=continuity_score,
             confirmed_score=preserve_score,
             ranking_evidence=evidence,
         )
-        selected = DeviceRanker.select_device_candidates(
-            query, ranked, minimum, maximum, confidence, preferred_areas=query_areas,
-            preserve_score=preserve_score,
-        )
+
+        def select(ceiling: int) -> list[Device]:
+            return DeviceRanker.select_device_candidates(
+                query, ranked, minimum, ceiling, confidence, preferred_areas=query_areas,
+                compound_matches=compound, group_matches=group, preserve_score=preserve_score,
+            )
+
+        selected = select(maximum)
+        # A room match alone cannot establish that a requested device was found.
+        words = set(SourceRanker.normalize(query).split())
+        covered_ids = compound or (group | capable | analogue_ids | reading_reference_ids | {
+            device.id for device in ranked
+            if (device.area_name or "").casefold() in query_areas and DeviceRanker.matches_type(words, device)
+        })
         self.missing_requested_areas = query_areas - {
-            (device.area_name or "").casefold() for device in selected
+            (device.area_name or "").casefold() for device in selected if device.id in covered_ids
         }
+        remaining = maximum - len(selected)
+        if not remaining and len(query_areas) == 1:
+            # One room may have more requested readings than fit in the prompt.
+            omitted = covered_ids - {device.id for device in selected}
+            self.missing_requested_areas.update(
+                device.area_name.casefold() for device in ranked
+                if device.id in omitted and device.id.startswith("sensor.")
+                and (device.area_name or "").casefold() in query_areas
+            )
+        if remaining > 0 and self.missing_requested_areas and room_budget > maximum:
+            expanded = select(room_budget)
+            self.additional_readings = [
+                device for device in expanded
+                if (device.area_name or "").casefold() in self.missing_requested_areas
+                and device.id in covered_ids and device not in selected
+                and device.unit_of_measurement and device.id.startswith("sensor.")
+            ][:remaining]
         self.follow_up_devices = [device for device in selected if device.id in analogue_ids]
         self.reading_reference_devices = [device for device in selected if device.id in reading_reference_ids]
         return selected
@@ -182,7 +245,7 @@ class ConversationRetriever:
         return [device for device in selected if isinstance(device, Device)]
 
     async def async_retrieve_search_tools(
-        self, embedding: list[float] | QueryEmbedding, query: str, *,
+        self, embedding: list[float] | QueryEmbedding | None, query: str, *,
         devices: list[Device | dict[str, object]], maximum: int,
         requested_capability: object = None, retrieval_method: str,
         predicate=None, failures: list[str] | None = None, identity_query: str | None = None,
@@ -243,7 +306,7 @@ class ConversationRetriever:
     
     async def async_retrieve_tools(
         self,
-        embedding: list[float] | QueryEmbedding,
+        embedding: list[float] | QueryEmbedding | None,
         query: str,
         *,
         minimum: int,
@@ -251,8 +314,9 @@ class ConversationRetriever:
         retrieval_method: str,
         llm_api: Any | None = None,
         continuity: ContinuityContext | None = None,
+        device_task: asyncio.Task[list[Device]] | None = None,
     ) -> list[LlmTool]:
-        """Return required tools first, then retrieve optional tools independently."""
+        """Fetch tools concurrently with devices and use confirmed names for ranking."""
         required_tools = self._required_tools(llm_api) if llm_api is not None else []
         try:
             minimum = max(0, int(minimum))
@@ -315,13 +379,20 @@ class ConversationRetriever:
 
             return ToolExtractor.tools_from_api(llm_api, [tool.name for tool in tools])
 
+        targets = []
+        if device_task is not None and retrieval_method == RETRIEVAL_METHOD_AUTOMATIC:
+            devices = await device_task
+            targets = [device for device in devices if DeviceRanker.matches_scoped_target(query, device)]
+            if not targets and continuity and not DeviceRanker.requested_areas(query, devices):
+                targets = [device for device in devices if continuity.successful_target_score(device)]
+
         evidence: dict[str, dict[str, float]] = {}
         ranked = await asyncio.to_thread(
             ToolRanker.rank_tool_candidates,
             scored,
             lexical,
             query,
-            [],
+            targets,
             max(maximum, ToolRanker.expanded_tool_limit(maximum)),
             ranking_evidence=evidence,
             retrieval_method=retrieval_method,
@@ -331,7 +402,7 @@ class ConversationRetriever:
         confidence = ToolRanker.tool_search_confidence_details(
             ranked,
             query,
-            [],
+            targets,
             vector_results=scored,
             ranking_evidence=evidence,
         )
@@ -380,7 +451,32 @@ class ConversationRetriever:
                 if group.entities and previous is not None and previous.metadata and previous.metadata.is_domain_aware:
                     if len(selected) < maximum and all(tool.name != previous.name for tool in selected):
                         selected.append(previous)
+                    recent = [device for device in targets if device.id in group.entities]
+                    if recent and len(selected) < maximum:
+                        alternative = ToolRanker.complementary_tool(
+                            previous, chain(ranked, candidates.values()), recent,
+                        )
+                        if alternative and all(tool.name != alternative.name for tool in selected):
+                            selected.append(alternative)
                     break
+        # A device's service names and a tool's declared action can agree
+        # even when neither occurs literally in the user's wording. Reserve
+        # at most half the slots and keep room for query-only matches.
+        if targets and maximum >= 2 and exact is None:
+            supported = {}
+            for tool in chain(ranked, lexical, (result.item for result in scored)):
+                action = tool.canonical_action
+                if not action or action in supported or not tool.metadata or not tool.metadata.is_domain_aware:
+                    continue
+                domains = set(tool.canonical_supported_domains)
+                if any(action in (device.services or ()) and (not domains or domains.intersection(device.domain or ()))
+                       for device in targets):
+                    supported[action] = tool
+            for tool in list(supported.values())[:maximum // 2]:
+                if len(selected) >= maximum - 1:
+                    break
+                if all(item.name != tool.name for item in selected):
+                    selected.append(tool)
         selected_names_in_order = {tool.name for tool in selected}
         protected_names = selected_names_in_order.copy()
         for tool in ranked:
@@ -409,8 +505,10 @@ class ConversationRetriever:
     
     async def async_retrieve_memories(
         self,
-        embedding: list[float] | QueryEmbedding,
+        embedding: list[float] | QueryEmbedding | None,
         *,
+        query: str = "",
+        retrieval_method: str | None = None,
         minimum: int,
         maximum: int,
     ) -> list[Memory]:
@@ -419,7 +517,7 @@ class ConversationRetriever:
             return []
         try:
             return await MemoryManager(self.hass, self.entry_id, self.subentry_id).async_recall(
-                embedding, minimum, maximum,
+                embedding, minimum, maximum, query=query, retrieval_method=retrieval_method,
             )
         except Exception as err:
             _logger.log_string(logging.ERROR, f"Error retrieving memories from vector DB: {err}")

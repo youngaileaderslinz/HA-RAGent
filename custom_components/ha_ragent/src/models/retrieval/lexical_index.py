@@ -107,26 +107,29 @@ class LexicalIndex:
         # fields.  Flattening them made long schemas reduce the score of a
         # short exact identity match.  Per-field normalization preserves the
         # strongest evidence without a language-specific vocabulary.
-        self.counts = [[features(part) for part in parts if part] for parts in documents]
-        frequency = Counter(
-            term for document in self.counts for field in document for term in field
-        )
-        field_count = sum(len(document) for document in self.counts)
+        # Index a shared field once, retaining its multiplicity for IDF and
+        # per-document corroboration. Only postings survive construction.
+        owners: dict[str, list[int]] = defaultdict(list)
+        for document_id, parts in enumerate(documents):
+            for part in parts:
+                if part:
+                    owners[part].append(document_id)
+        counts = [features(part) for part in owners]
+        frequency: Counter[str] = Counter()
+        for field, document_ids in zip(counts, owners.values()):
+            frequency.update(dict.fromkeys(field, len(document_ids)))
+        field_count = sum(map(len, owners.values()))
         self.idf = {
             term: math.log(1 + field_count / count)
             for term, count in frequency.items()
         }
         # Posting lists keep long collections from scanning every field for a
         # query.  They are built with the collection and reused by its cache.
-        self.postings: dict[str, list[tuple[int, int, float]]] = defaultdict(list)
-        self.field_weights: list[list[dict[str, float]]] = [
-            [self._weights(field) for field in document]
-            for document in self.counts
-        ]
-        for document_id, document in enumerate(self.field_weights):
-            for field_id, weights in enumerate(document):
-                for term, weight in weights.items():
-                    self.postings[term].append((document_id, field_id, weight))
+        self.owners = list(owners.values())
+        self.postings: dict[str, list[tuple[int, float]]] = defaultdict(list)
+        for field_id, field in enumerate(counts):
+            for term, weight in self._weights(field).items():
+                self.postings[term].append((field_id, weight))
 
     def _weights(self, counts: Counter[str]) -> dict[str, float]:
         weights = {
@@ -145,13 +148,14 @@ class LexicalIndex:
                 scores[index] = max(exact, 0.35 * fuzzy)
             return scores
         query_weights = self._weights(features(query))
-        field_scores: dict[tuple[int, int], float] = defaultdict(float)
+        field_scores: dict[int, float] = defaultdict(float)
         for term, query_weight in query_weights.items():
-            for document_id, field_id, field_weight in self.postings.get(term, ()):
-                field_scores[(document_id, field_id)] += query_weight * field_weight
+            for field_id, field_weight in self.postings.get(term, ()):
+                field_scores[field_id] += query_weight * field_weight
         by_document: dict[int, list[float]] = defaultdict(list)
-        for (document_id, _field_id), score in field_scores.items():
-            by_document[document_id].append(score)
+        for field_id, score in field_scores.items():
+            for document_id in self.owners[field_id]:
+                by_document[document_id].append(score)
         for document_id, values in by_document.items():
             values.sort(reverse=True)
             # A short exact identifier remains dominant, but corroborating

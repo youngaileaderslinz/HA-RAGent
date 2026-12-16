@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+import re
 from typing import Any, TypeVar
 
 from custom_components.ha_ragent.src.const import (
@@ -284,6 +285,143 @@ class DeviceRanker:
         return list(references.values())
 
     @staticmethod
+    def service_names(device: T) -> Iterable[str]:
+        for service in device.services or ():
+            yield SourceRanker.normalize(service.split(".")[-1].replace("_", " "))
+
+    @staticmethod
+    def compound_matches(query: str, devices: list[T], areas: set[str]) -> set[str]:
+        """Bind alternating room and device mentions in either word order."""
+        if len(areas) < 2:
+            return set()
+        text = SourceRanker.normalize(query)
+        words = text.split()
+        vocabulary = set(words)
+        room_positions = {}
+        unmatched = set()
+        owners: dict[int, set[str]] = {}
+        actions: dict[int, set[str]] = {}
+        action_words = set()
+
+        def occurrences(label: str):
+            if label:
+                for match in re.finditer(rf"(?<!\S){re.escape(label)}(?!\S)", text):
+                    yield len(text[:match.start()].split())
+
+        for device in devices:
+            area = (device.area_name or "").casefold()
+            if area not in areas:
+                continue
+            for name in (device.area_name, *(device.area_aliases or ())):
+                for start in occurrences(SourceRanker.normalize(name)):
+                    room_positions[start] = area
+            for action in DeviceRanker.service_names(device):
+                for start in occurrences(action):
+                    actions.setdefault(start, set()).add(device.id)
+                    action_words.update(range(start, start + len(action.split())))
+            for signature in DeviceRanker.type_signatures(device):
+                if signature and signature <= vocabulary:
+                    for i, word in enumerate(words):
+                        if word in signature and signature == set(words[i:i + len(signature)]):
+                            owners.setdefault(i, set()).add(device.id)
+                elif len(signature) == 1:
+                    unmatched.add(signature)
+
+        if set(room_positions.values()) != areas or len(room_positions) != len(areas):
+            return set()
+        # A service phrase can include a device name. Count the phrase once.
+        for position in action_words:
+            owners.pop(position, None)
+        owners.update(actions)
+        positions = sorted(owners)
+        rooms = sorted(room_positions)
+        if len(positions) == 1:
+            # A second, inflected name can signal multiple measurements.
+            if DeviceRanker._matched_type_words(vocabulary - {words[positions[0]]}, unmatched):
+                return set()
+            return owners[positions[0]]
+        if len(positions) != len(rooms):
+            return set()
+        # A list of types followed by a list of rooms is ambiguous.
+        order = sorted(positions + rooms)
+        if positions not in (order[::2], order[1::2]):
+            return set()
+        targets = {room_positions[i]: owners[j] for i, j in zip(rooms, positions, strict=True)}
+        return {device.id for device in devices
+                if device.id in targets.get((device.area_name or "").casefold(), ())}
+
+    @staticmethod
+    def type_signatures(device: T) -> set[frozenset[str]]:
+        types = DeviceRanker.locationless_names(device)
+        if device.device_class:
+            types.add(frozenset(SourceRanker.normalize(device.device_class).split()))
+        return types
+
+    @staticmethod
+    def mentioned(label: str, words: set[str]) -> bool:
+        # Allow a short inflection on a registered category.
+        return label in words or (len(label) >= 4 and any(
+            word.startswith(label) and len(word) <= len(label) + 2 for word in words
+        ))
+
+    @staticmethod
+    def matches_type(words: set[str], device: T) -> bool:
+        return any(
+            signature and all(DeviceRanker.mentioned(label, words) for label in signature)
+            for signature in DeviceRanker.type_signatures(device)
+        )
+
+    @staticmethod
+    def group_matches(query: str, devices: Iterable[T], areas: set[str]) -> set[str]:
+        """Match a requested device category within a named room."""
+        if len(areas) > 1:
+            return set()
+        words = set(SourceRanker.normalize(query).split())
+
+        # Numbered rooms can be addressed collectively by their common
+        # stem. Explicit room numbers take precedence over a family match.
+        if not areas and any(word.isdecimal() for word in words):
+            return set()
+        matches = set()
+        for device in devices:
+            area = device.area_name or ""
+            if areas:
+                if area.casefold() not in areas:
+                    continue
+            else:
+                stem, _, number = area.rpartition(" ")
+                if not number.isdecimal() or not DeviceRanker.mentioned(SourceRanker.normalize(stem), words):
+                    continue
+            if (not areas and device.device_class and DeviceRanker.mentioned(device.device_class, words)
+                    or any(DeviceRanker.mentioned(domain, words) for domain in device.domain or ())):
+                matches.add(device.id)
+        return matches
+
+    @staticmethod
+    def capability_matches(query: str, devices: list[T], areas: set[str]) -> set[str]:
+        """Prefer named services or matching readings within a single location."""
+        if len(areas) > 1:
+            return set()
+        text = f" {SourceRanker.normalize(query)} "
+        words = set(text.split())
+        actions = set()
+        matches = set()
+        for device in devices:
+            if areas and (device.area_name or "").casefold() not in areas:
+                continue
+            for action in DeviceRanker.service_names(device):
+                if action and f" {action} " in text:
+                    actions.add(device.id)
+            if not device.id.startswith("sensor.") or not (device.device_class or device.unit_of_measurement):
+                continue
+            kind = SourceRanker.normalize(device.device_class or "")
+            if (kind and set(kind.split()) <= words) or any(
+                name <= words for name in DeviceRanker.locationless_names(device)
+            ):
+                matches.add(device.id)
+        return actions or matches
+
+    @staticmethod
     def device_search_confidence(
         devices: Iterable[T],
         vector_results: Iterable[ScoredResult[T]] = (),
@@ -408,6 +546,44 @@ class DeviceRanker:
         return assessment
 
     @staticmethod
+    def _numbered_siblings(
+        query: str, devices: Iterable[T],
+    ) -> set[str]:
+        """Find sibling rooms in a list following a registered name or alias."""
+        types_by_area: dict[str, set[frozenset[str]]] = {}
+        labels: dict[str, set[str]] = {}
+        for device in devices:
+            area = str(SourceRanker.candidate_value(device, "area_name", "")
+                       or SourceRanker.candidate_value(device, "area", "") or "").casefold()
+            if not area.rpartition(" ")[2].isdecimal():
+                continue
+            types_by_area.setdefault(area, set()).update(DeviceRanker.locationless_names(device))
+            aliases = SourceRanker.candidate_value(device, "area_aliases", ()) or ()
+            labels.setdefault(area, {area}).update(aliases)
+
+        siblings = set()
+        for area, names in labels.items():
+            prefix, _, number = area.rpartition(" ")
+            for name in names:
+                if not name.endswith(f" {number}"):
+                    continue
+                # Allow a short inflection on the registered stem only
+                # when a second number identifies a compatible sibling.
+                stem = name.rpartition(" ")[0]
+                suffix = r"[^\W\d_]{0,2}" if len(stem) >= 5 else ""
+                match = re.search(rf"\b{re.escape(stem)}{suffix}\s+{number}\b", query, re.IGNORECASE)
+                if not match:
+                    continue
+                tail = query[match.end():]
+                while item := re.match(r"(?:\s*,\s*|\s+)(?:[^\W\d_]+\s+)?(\d+)\b(?![.,]\d|\s*%)", tail):
+                    sibling = f"{prefix} {item[1]}"
+                    if not types_by_area[area].intersection(types_by_area.get(sibling, ())):
+                        break
+                    siblings.update((area, sibling))
+                    tail = tail[item.end():]
+        return siblings
+
+    @staticmethod
     def select_device_candidates(
         query: str,
         devices: Iterable[T],
@@ -418,6 +594,8 @@ class DeviceRanker:
         preferred_areas: Iterable[str] = (),
         preserve_score: Callable[[T], float] | None = None,
         retrieval_method: str = RETRIEVAL_METHOD_AUTOMATIC,
+        compound_matches: set[str] | None = None,
+        group_matches: set[str] | None = None,
     ) -> list[T]:
         """Expose the plausible ambiguity cluster within the configured ceiling."""
         if min_limit <= 0 and (max_limit is None or max_limit <= 0):
@@ -440,7 +618,7 @@ class DeviceRanker:
         scores = dict(confidence.candidate_scores)
         final_scores = dict(confidence.final_candidate_scores) or dict(scores)
         support = dict(confidence.candidate_support)
-        top_key, top_score = max(scores.items(), key=lambda item: item[1])
+        top_score = max(scores.values())
         devices_by_key = {
             str(
                 SourceRanker.candidate_value(device, "id", "")
@@ -448,39 +626,9 @@ class DeviceRanker:
             ): device
             for device in devices
         }
-        scored_devices = [
-            devices_by_key[candidate_key]
-            for candidate_key, _score in (
-                confidence.final_candidate_scores or confidence.candidate_scores
-            )
-            if candidate_key in devices_by_key
-        ]
-        scored_keys = {
-            str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            )
-            for device in scored_devices
-        }
-        scored_devices.extend(
-            device
-            for device in devices
-            if str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            ) not in scored_keys
-        )
-        current_scored_devices = sorted(
-            scored_devices,
-            key=lambda device: scores.get(
-                str(
-                    SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")
-                ),
-                0.0,
-            ),
-            reverse=True,
-        )
+        ordered_keys = [key for key in final_scores if key in devices_by_key]
+        ordered_keys.extend(key for key in devices_by_key if key not in final_scores)
+        current_order = sorted(ordered_keys, key=lambda key: scores.get(key, 0.0), reverse=True)
         near_tie_threshold = DEVICE_CONFIDENCE_NEAR_TIE_MARGIN
         preferred_domains = {
             str(domain).casefold() for domain in preferred_domains if domain
@@ -488,23 +636,21 @@ class DeviceRanker:
         preferred_areas = {
             str(area).casefold() for area in preferred_areas if area
         }
+        identities = {key: DeviceRanker._device_identity(query, device) for key, device in devices_by_key.items()}
+        scoped_keys = {key for key, (_, scoped) in identities.items() if scoped}
+        # A numbered list may share a registered area prefix. Scope this
+        # hint to the shortlist and require a matching device type as well.
+        if len(re.findall(r"\b\d+\b", query)) > 1:
+            matching = (device for key, device in devices_by_key.items() if identities[key][0] > 0)
+            preferred_areas.update(DeviceRanker._numbered_siblings(query, matching))
+        domains_by_key = {}
+        for key, device in devices_by_key.items():
+            values = SourceRanker.candidate_value(device, "domain", ()) or ()
+            if isinstance(values, str):
+                values = (values,)
+            domains_by_key[key] = {str(value).casefold() for value in values}
         preferred_domain_candidates = {
-            str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            )
-            for device in scored_devices
-            if (
-                {
-                    str(value).casefold()
-                    for value in (
-                        ([SourceRanker.candidate_value(device, "domain", "")]
-                         if isinstance(SourceRanker.candidate_value(device, "domain", ""), str)
-                         else SourceRanker.candidate_value(device, "domain", ()) or ())
-                    )
-                }
-                & preferred_domains
-            )
+            key for key, domains in domains_by_key.items() if domains & preferred_domains
         }
         preferred_area_candidates: dict[str, str] = {}
         for candidate_key, device in devices_by_key.items():
@@ -528,11 +674,7 @@ class DeviceRanker:
         }
         eligible_keys: set[str] = set()
         previous_score = top_score
-        for index, device in enumerate(current_scored_devices):
-            candidate_key = str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            )
+        for index, candidate_key in enumerate(current_order):
             score = scores.get(candidate_key, 0.0)
             supporting_signals = support.get(candidate_key, ())
             explicit_identity = candidate_key in explicit_identity_keys
@@ -544,25 +686,22 @@ class DeviceRanker:
                 continue
             eligible_keys.add(candidate_key)
             previous_score = score
-        if not eligible_keys and scored_devices:
-            # Weak/flat distributions retain one uncertain candidate; semantic
-            # search remains available to recover a missed target.
-            eligible_keys.add(str(
-                SourceRanker.candidate_value(scored_devices[0], "id", "")
-                or SourceRanker.candidate_value(scored_devices[0], "name", "")
-            ))
-        selected: list[T] = []
+        # Local normalization can make an entire vector-only distribution
+        # look plausible. Without corroboration, keep the configured minimum.
+        query_words = set(SourceRanker.normalize(query).split())
+        if (support and all(set(signals) <= {"vector"} for signals in support.values())
+                and not any(domains & query_words for domains in domains_by_key.values())):
+            eligible_keys.intersection_update(current_order[:max(1, min_limit)])
+        if not eligible_keys:
+            eligible_keys.add(ordered_keys[0])
+        selected: list[str] = []
         decisions: list[dict[str, object]] = []
-        selected_keys: set[str] = set()
         previous_score = top_score
         # A direct, exact identity mention is stronger current-turn evidence
         # than continuity. Preserve historical targets for ambiguous language,
         # including false-high distributions, but never replace an explicitly
         # requested new target such as "Current lamp".
-        has_explicit_current_target = any(
-            DeviceRanker.device_target_score(query, device) >= 0.9
-            for device in devices
-        )
+        has_explicit_current_target = any(score >= 0.9 for score, _ in identities.values())
         preserved_keys = {
             candidate_key
             for candidate_key, device in devices_by_key.items()
@@ -577,7 +716,16 @@ class DeviceRanker:
         # of the current score thresholds.
         candidate_keys = eligible_keys | preserved_keys
         area_keys: set[str] = set()
-        if len(preferred_areas) > 1:
+        measurement_group = False
+        if compound_matches:
+            best_by_area = {}
+            for key in ordered_keys:
+                if key in compound_matches:
+                    best_by_area.setdefault(preferred_area_candidates[key], key)
+            area_keys = set(best_by_area.values())
+            ordered_keys.sort(key=lambda key: key not in area_keys)
+            candidate_keys = compound_matches | scoped_keys
+        elif len(preferred_areas) > 1:
             # Give each requested room a slot before filling from the shared
             # confidence band, where one room can have much stronger scores.
             best_by_area: dict[str, str] = {}
@@ -588,52 +736,104 @@ class DeviceRanker:
             ):
                 if not preferred_domain_candidates or candidate_key in preferred_domain_candidates:
                     best_by_area.setdefault(area, candidate_key)
+            # Use a common domain only when it is competitive in every
+            # room. A clearly different winner keeps its own slot.
+            shared = set()
+            if 1 < len(best_by_area) < ceiling and not preferred_domains and not scoped_keys:
+                near_domains = {area: set() for area in best_by_area}
+                for key, area in preferred_area_candidates.items():
+                    if area in best_by_area and (
+                        final_scores.get(best_by_area[area], 0.0) - final_scores.get(key, 0.0) <= near_tie_threshold
+                    ):
+                        near_domains[area].update(domains_by_key[key])
+                shared = set.intersection(*near_domains.values())
+                if len(shared) != 1:
+                    shared.clear()
+                if shared:
+                    for area in best_by_area:
+                        best_by_area[area] = next(
+                            key for key in ordered_keys
+                            if preferred_area_candidates.get(key) == area and shared & domains_by_key[key]
+                        )
             area_keys = set(best_by_area.values())
             candidate_keys |= area_keys
-            scored_devices = [devices_by_key[key] for key in best_by_area.values()] + [
-                device for device in scored_devices
-                if str(
-                    SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")
-                ) not in area_keys
-            ]
-        if preserved_keys:
-            # Membership alone is insufficient: a preserved target at rank five
-            # used to lose its slot to four weak current matches. Reserve slots
-            # before filling the budget, without overriding an explicit new target.
-            scored_devices.sort(key=lambda device: (
-                str(SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")) not in preserved_keys,
-            ))
-        target_count = min(ceiling, len(candidate_keys))
+            # Matching measurements in each requested room are sufficient for
+            # a comparison. Retain independent type matches and named devices.
+            units = {SourceRanker.candidate_value(devices_by_key[key], "unit_of_measurement") for key in area_keys}
+            measurement_group = (len(area_keys) == len(preferred_areas)
+                                 and len(units) == 1 and all(units))
+            # When independent room winners agree, break close ties in favor
+            # of that domain. Keep mixed requests and clear score gaps intact.
+            remaining = [key for key in ordered_keys if key not in area_keys]
+            if shared:
+                # A gap between rooms need not split a close group within one.
+                floor = max(absolute_floor, top_score * relative_floor,
+                            min(scores.get(key, 0.0) for key in area_keys) - gap_threshold)
+                candidate_keys.update(
+                    key for key in preferred_area_candidates
+                    if shared & domains_by_key[key] and scores.get(key, 0.0) >= floor
+                )
 
-        for index, device in enumerate(scored_devices):
-            candidate_key = str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            )
+                def room_gap(key: str) -> float:
+                    area = preferred_area_candidates.get(key)
+                    if area not in best_by_area:
+                        return float("inf")
+                    gap = final_scores.get(best_by_area[area], 0.0) - final_scores.get(key, 0.0)
+                    return gap - gap_threshold if domains_by_key[key] & shared else gap
+
+                remaining.sort(key=room_gap)
+            ordered_keys = [*best_by_area.values(), *remaining]
+        if measurement_group:
+            candidate_keys.intersection_update(area_keys | scoped_keys | preserved_keys | {
+                key for key, (score, _) in identities.items() if score >= 0.9
+            })
+        # A joint embedding must not replace a literally named target with a
+        # related device. Resolve overlapping names on whole tokens.
+        query_text = f" {SourceRanker.normalize(query)} "
+        alias_owners: dict[str, set[str]] = {}
+        for candidate_key, device in devices_by_key.items():
+            aliases = SourceRanker.candidate_value(device, "aliases", ()) or ()
+            if isinstance(aliases, str):
+                aliases = (aliases,)
+            for alias in aliases:
+                normalized = SourceRanker.normalize(alias)
+                if (normalized and f" {normalized} " in query_text
+                        and DeviceRanker.locationless_names(device, (alias,))):
+                    alias_owners.setdefault(normalized, set()).add(candidate_key)
+        # A registered nickname may uniquely name a target without containing
+        # a room, e.g. 'Garagentor'. Shared type aliases remain ambiguous.
+        for alias, owners in alias_owners.items():
+            if any(alias != other and f" {alias} " in f" {other} " for other in alias_owners):
+                continue
+            if len(owners) == 1 or not preferred_areas:
+                scoped_keys.update(owners)
+            elif len(preferred_areas) == 1:
+                scoped_keys.update(owners.intersection(preferred_area_candidates))
+        if group_matches and not scoped_keys:
+            candidate_keys = group_matches
+        if scoped_keys.intersection(explicit_identity_keys) and not preferred_areas:
+            candidate_keys = scoped_keys | preserved_keys
+        if preserved_keys:
+            # For implicit references, fill only to the configured minimum
+            # after covering the resolved targets.
+            if not (preferred_areas or scoped_keys or group_matches
+                    or any("capability" in signals for signals in support.values())):
+                candidate_keys = preserved_keys
+            ordered_keys.sort(key=lambda key: key not in preserved_keys)
+
+        for index, candidate_key in enumerate(ordered_keys):
             current_score = scores.get(candidate_key, 0.0)
             score = final_scores.get(candidate_key, current_score)
             candidate_margin = max(0.0, top_score - current_score)
             supporting_signals = support.get(candidate_key, ())
-            raw_candidate_domains = SourceRanker.candidate_value(device, "domain", ()) or ()
-            if isinstance(raw_candidate_domains, str):
-                raw_candidate_domains = (raw_candidate_domains,)
-            candidate_domains = {
-                str(value).casefold() for value in raw_candidate_domains
-            }
-            preferred = bool(preferred_domains & candidate_domains)
+            preferred = candidate_key in preferred_domain_candidates
             plausible = candidate_key in candidate_keys
             preserved = candidate_key in preserved_keys
             if preferred_domain_candidates and not preferred and not preserved:
                 plausible = False
             if preferred_area_candidates and candidate_key not in preferred_area_candidates and not preserved:
                 plausible = False
-            include = (
-                plausible
-                and len(selected) < ceiling
-                and (preserved or len(selected) < target_count)
-            )
+            include = plausible and len(selected) < ceiling
             reason = (
                 "preserved successful target"
                 if preserved else
@@ -646,8 +846,7 @@ class DeviceRanker:
                 "excluded as non-plausible or beyond configured recall budget"
             )
             if include:
-                selected.append(device)
-                selected_keys.add(candidate_key)
+                selected.append(candidate_key)
             decisions.append({
                 "candidate": candidate_key,
                 "included": include,
@@ -662,140 +861,50 @@ class DeviceRanker:
             })
             previous_score = score
 
-        # A tight ceiling can otherwise fill before a preserved target is
-        # reached in the current-score ordering. Replace the weakest selected
-        # item so successful target continuity survives the final gate.
-        missing_preserved = [
-            device for device in scored_devices
-            if str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            ) in preserved_keys and str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            ) not in selected_keys
-        ]
-        for device in missing_preserved:
-            if len(selected) < ceiling:
-                selected.append(device)
-                selected_keys.add(str(
-                    SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")
-                ))
-                continue
-            if not selected:
-                break
-            replaced = selected.pop()
-            replaced_key = str(
-                SourceRanker.candidate_value(replaced, "id", "")
-                or SourceRanker.candidate_value(replaced, "name", "")
-            )
-            selected_keys.discard(replaced_key)
-            selected.append(device)
-            selected_keys.add(str(
-                SourceRanker.candidate_value(device, "id", "")
-                or SourceRanker.candidate_value(device, "name", "")
-            ))
-
-        # Fill only from the confidence band if ordering or area filtering
-        # left the initial pass short.
-        if len(selected) < target_count:
-            for device in scored_devices:
-                candidate_key = str(
-                    SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")
-                )
-                if candidate_key in selected_keys or candidate_key not in candidate_keys:
+        # A partial area match can miss a coordinated room name. Backfill
+        # only with independent identity evidence and respect domain filters.
+        if (preferred_area_candidates and not compound_matches and not scoped_keys
+                and not explicit_identity_keys.intersection(preferred_area_candidates)
+                and not measurement_group and len(selected) < ceiling):
+            for key, decision in zip(ordered_keys, decisions, strict=True):
+                if decision["included"] or key not in explicit_identity_keys or key not in eligible_keys:
                     continue
-                selected.append(device)
-                selected_keys.add(candidate_key)
-                decision = next(
-                    (item for item in decisions if item["candidate"] == candidate_key),
-                    None,
-                )
-                if decision is None:
-                    decisions.append({
-                        "candidate": candidate_key,
-                        "included": True,
-                        "reason": "included from the confidence band",
-                        "score": round(scores.get(candidate_key, 0.0), 6),
-                        "supporting_signals": support.get(candidate_key, ()),
-                    })
-                else:
-                    decision["included"] = True
-                    decision["reason"] = "included from the confidence band"
-                if len(selected) >= target_count:
+                if preferred_domain_candidates and key not in preferred_domain_candidates:
+                    continue
+                selected.append(key)
+                decision.update(included=True, reason="independent identity match outside recognized areas")
+                if len(selected) >= ceiling:
                     break
 
-        # The configured minimum is a safety floor after confidence pruning,
-        # never a desired count. Preserve the highest-ranked remaining items
-        # only when the confidence band is smaller than that floor.
-        safety_target = min(ceiling, min_limit, len(scored_devices))
+        # Only the configured minimum can require unrelated candidates.
+        safety_target = min(ceiling, min_limit)
         if len(selected) < safety_target:
-            for device in scored_devices:
-                candidate_key = str(
-                    SourceRanker.candidate_value(device, "id", "")
-                    or SourceRanker.candidate_value(device, "name", "")
-                )
-                if candidate_key in selected_keys:
-                    continue
-                selected.append(device)
-                selected_keys.add(candidate_key)
-                decision = next(
-                    (item for item in decisions if item["candidate"] == candidate_key),
-                    None,
-                )
-                if decision is None:
-                    decisions.append({
-                        "candidate": candidate_key,
-                        "included": True,
-                        "reason": "included to satisfy configured safety minimum",
-                        "score": round(scores.get(candidate_key, 0.0), 6),
-                        "supporting_signals": support.get(candidate_key, ()),
-                    })
-                else:
-                    decision["included"] = True
-                    decision["reason"] = "included to satisfy configured safety minimum"
+            fillers = sorted(zip(ordered_keys, decisions, strict=True),
+                             key=lambda pair: pair[0] not in preferred_area_candidates)
+            for key, decision in fillers:
+                if not decision["included"]:
+                    selected.append(key)
+                    decision.update(included=True, reason="included to satisfy configured safety minimum")
                 if len(selected) >= safety_target:
                     break
 
-        # A joint embedding must not replace a literally named target with a
-        # related device. Change only selections missing scoped identities;
-        # preserve the ordinary ranking when all named targets are present.
-        scoped_keys = {key for key, device in devices_by_key.items() if DeviceRanker._device_identity(query, device)[1]}
-        query_text = f" {SourceRanker.normalize(query)} "
-        alias_owners: dict[str, set[str]] = {}
-        for candidate_key, device in devices_by_key.items():
-            aliases = SourceRanker.candidate_value(device, "aliases", ()) or ()
-            if isinstance(aliases, str):
-                aliases = (aliases,)
-            for alias in aliases:
-                normalized = SourceRanker.normalize(alias)
-                if (normalized and f" {normalized} " in query_text
-                        and DeviceRanker.locationless_names(device, (alias,))):
-                    alias_owners.setdefault(normalized, set()).add(candidate_key)
-        # A registered nickname may uniquely name a target without containing
-        # a room, e.g. 'Garagentor'. Shared type aliases remain ambiguous.
-        scoped_keys.update(next(iter(owners)) for owners in alias_owners.values() if len(owners) == 1)
-        if 0 < len(scoped_keys) <= ceiling and not scoped_keys <= selected_keys:
-            for candidate_key, device in devices_by_key.items():
-                if candidate_key not in scoped_keys or candidate_key in selected_keys:
+        # Promote literal matches among plausible candidates. A weak alias
+        # recovered solely to prevent a miss should not demote another target.
+        selected.sort(key=lambda key: key not in scoped_keys)
+        if 0 < len(scoped_keys) <= ceiling and not scoped_keys.issubset(selected):
+            for key in ordered_keys:
+                if key not in scoped_keys or key in selected:
                     continue
-                replace_index = next((index for index in range(len(selected) - 1, -1, -1)
-                                      if str(SourceRanker.candidate_value(selected[index], "id", "")
-                                             or SourceRanker.candidate_value(selected[index], "name", "")) not in scoped_keys), None)
-                if replace_index is not None:
-                    replaced = selected[replace_index]
-                    selected_keys.discard(str(SourceRanker.candidate_value(replaced, "id", "")
-                                              or SourceRanker.candidate_value(replaced, "name", "")))
-                    selected[replace_index] = device
-                elif len(selected) < ceiling:
-                    selected.append(device)
-                selected_keys.add(candidate_key)
+                if len(selected) < ceiling:
+                    selected.append(key)
+                else:
+                    index = next(i for i in reversed(range(len(selected))) if selected[i] not in scoped_keys)
+                    selected[index] = key
             for decision in decisions:
-                included = decision["candidate"] in selected_keys
+                included = decision["candidate"] in selected
                 if included != decision["included"]:
                     decision.update(included=included, reason="selection adjusted to retain explicitly named targets")
+
 
         _logger.log_payload("retrieval.device_ambiguity_cluster",
             confidence=confidence.level,
@@ -817,13 +926,15 @@ class DeviceRanker:
             preferred_domains=sorted(preferred_domains),
             preferred_areas=sorted(preferred_areas),
             selected_candidate_count=len(selected),
-            selected_candidates=[
-                str(SourceRanker.candidate_value(device, "id", ""))
-                for device in selected
-            ],
+            selected_candidates=selected,
             candidate_decisions=decisions,
         )
-        return selected
+        return [devices_by_key[key] for key in selected]
+
+    @staticmethod
+    def matches_scoped_target(query: str, device: Any) -> bool:
+        """Check for a literal ID or full device name including its location."""
+        return DeviceRanker._device_identity(query, device)[1]
 
     @staticmethod
     def device_target_score(query: str, device: Any) -> float:

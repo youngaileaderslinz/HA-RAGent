@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from collections.abc import Callable
@@ -37,7 +38,7 @@ class SourceRetriever:
         object_type: type,
         options: dict,
         collection: str,
-        embedding: list[float] | QueryEmbedding,
+        embedding: list[float] | QueryEmbedding | None,
         limit: int,
         query: str = "",
         predicate: Callable[[Any], bool] | None = None,
@@ -57,57 +58,39 @@ class SourceRetriever:
             embedding_deferred=isinstance(embedding, QueryEmbedding)
         )
 
-        catalog_failures: list[str] = []
         lexical = []
-        if method != RETRIEVAL_METHOD_VECTOR:
-            lexical = await cls._async_retrieve_lexical(
-                backend, object_type, options, collection, catalog_failures,
+        vector = []
+        resolved_embedding = failure = None
+        if method == RETRIEVAL_METHOD_AUTOMATIC and predicate is None:
+            # Neither source depends on the other for unfiltered queries.
+            lexical, (vector, resolved_embedding, failure) = await asyncio.gather(
+                cls._async_retrieve_lexical(backend, object_type, options, collection),
+                cls._async_retrieve_vector(backend, object_type, options, collection, embedding, limit),
             )
-        if predicate is not None and catalog_failures:
-            if failures is not None:
-                failures.extend(catalog_failures)
-            return [], []
-        if method == RETRIEVAL_METHOD_LEXICAL:
-            if predicate is not None:
-                lexical = [item for item in lexical if predicate(item)]
-            _logger.log_payload(
-                "retrieval.sources.result", 
-                collection=collection,
-                method=method, 
-                vector=[], 
-                lexical=lexical,
-            )
-            return [], lexical
-
-        catalog_size = limit
-        eligible = None
-        if predicate is not None:
-            # Filter before ranking/selection, including matches outside the
-            # ordinary vector shortlist. Catalog access is not lexical ranking.
-            catalog = lexical if method != RETRIEVAL_METHOD_VECTOR else await cls.async_retrieve_catalog(
-                backend, object_type, options, collection, catalog_failures,
-            )
-            if catalog_failures:
-                if failures is not None:
-                    failures.extend(catalog_failures)
-                return [], []
-            catalog_size = max(limit, len(catalog))
-            eligible = [item for item in catalog if predicate(item)]
-            if not eligible:
-                return [], []
+            vector = vector[:limit]
+        else:
+            eligible = None
             if method != RETRIEVAL_METHOD_VECTOR:
-                lexical = eligible
-        target_hits = min(limit, len(eligible)) if eligible is not None else limit
-        vector_limit = limit
-        while True:
-            raw_vector, resolved_embedding, failure = await cls._async_retrieve_vector(
-                backend, object_type, options, collection, embedding, vector_limit, eligible,
-            )
-            vector = raw_vector if predicate is None else [result for result in raw_vector if predicate(result.item)]
-            if len(vector) >= target_hits or len(raw_vector) < vector_limit or vector_limit >= catalog_size:
-                break
-            vector_limit = min(catalog_size, vector_limit * 2)
-        vector = vector[:limit]
+                lexical = await cls._async_retrieve_lexical(
+                    backend, object_type, options, collection, failures if predicate is not None else None,
+                )
+                if predicate is not None:
+                    lexical = eligible = [item for item in lexical if predicate(item)]
+                    if not eligible:
+                        return [], []
+            if method != RETRIEVAL_METHOD_LEXICAL:
+                # Without a catalog, expand the vector prefix until enough
+                # items pass the filter or the backend runs out of hits.
+                target = min(limit, len(eligible)) if eligible is not None else limit
+                vector_limit = limit
+                while True:
+                    raw, resolved_embedding, failure = await cls._async_retrieve_vector(
+                        backend, object_type, options, collection, embedding, vector_limit, eligible,
+                    )
+                    vector = [hit for hit in raw if predicate is None or predicate(hit.item)][:limit]
+                    if len(vector) >= target or len(raw) < vector_limit or predicate is None:
+                        break
+                    vector_limit *= 2
         payload: dict[str, object] = {
             "collection": collection,
             "method": method,
@@ -161,7 +144,7 @@ class SourceRetriever:
         object_type: type,
         options: dict,
         collection: str,
-        embedding: list[float] | QueryEmbedding,
+        embedding: list[float] | QueryEmbedding | None,
         limit: int,
         eligible: list | None = None,
     ) -> tuple[list, list[float] | None, dict[str, str] | None]:

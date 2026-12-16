@@ -13,13 +13,18 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.ha_ragent.src.const import (
     CONF_MAX_MEMORY_ENTRIES,
+    CONF_RETRIEVAL_METHOD,
     DOMAIN,
     MEMORY_ABSOLUTE_CONFIDENCE_FLOOR,
     MEMORY_RELATIVE_CONFIDENCE_FLOOR,
     RAGENT_MEMORY_LOCKS,
+    RETRIEVAL_METHOD_AUTOMATIC,
+    RETRIEVAL_METHOD_VECTOR,
 )
+from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
 from custom_components.ha_ragent.src.models.embedding.memory import Memory
 from custom_components.ha_ragent.src.models.embedding.memory_embedding import MemoryEmbedding
+from custom_components.ha_ragent.src.models.retrieval.lexical_index import lexical_index
 from custom_components.ha_ragent.src.models.retrieval.query_embedding import QueryEmbedding
 from custom_components.ha_ragent.src.models.retrieval.scored_result import ScoredResult
 from custom_components.ha_ragent.src.utils import get_setting_value
@@ -211,7 +216,7 @@ class MemoryManager:
         minimum: int,
         maximum: int,
     ) -> list[Memory]:
-        """Select valid memories whose vector confidence is close to the best match."""
+        """Select valid memories whose confidence is close to the best match."""
         maximum = max(0, int(maximum))
         minimum = min(maximum, max(0, int(minimum)))
         if maximum <= 0:
@@ -245,11 +250,34 @@ class MemoryManager:
                     break
         return selected[:maximum]
 
+    @staticmethod
+    def _rank_memories(
+        query: str, catalog: list[Memory], vector: list[ScoredResult[Memory]],
+    ) -> list[ScoredResult[Memory]]:
+        """Keep confidence on the original scale and break ties by agreement."""
+        index = lexical_index(tuple((memory.content,) for memory in catalog))
+        lexical = dict(zip((memory.id for memory in catalog), index.scores(query)))
+        semantic = {result.item.id: result.score for result in vector}
+        candidates = {result.item.id: result.item for result in vector}
+        candidates.update((memory.id, memory) for memory in catalog)
+        scores = {
+            key: (max(lexical.get(key, 0.0), semantic.get(key, 0.0)),
+                  min(lexical.get(key, 0.0), semantic.get(key, 0.0)))
+            for key in candidates
+        }
+        return [
+            ScoredResult(candidates[key], scores[key][0], rank)
+            for rank, key in enumerate(sorted(scores, key=scores.get, reverse=True), 1)
+        ]
+
     async def async_recall(
         self,
-        query_embedding: list[float] | QueryEmbedding,
+        query_embedding: list[float] | QueryEmbedding | None,
         minimum: int,
         maximum: int,
+        *,
+        query: str = "",
+        retrieval_method: str | None = None,
     ) -> list[Memory]:
         try:
             maximum = max(0, int(maximum))
@@ -266,18 +294,29 @@ class MemoryManager:
                 config, self.collection_name
             ):
                 return []
-            if isinstance(query_embedding, QueryEmbedding):
-                query_embedding = await query_embedding.get()
-            if not query_embedding:
-                return []
-            results = await entry.vector_db_backend.async_retrieve_scored_objects(
-                object_type=MemoryEmbedding,
-                config_subentry=config,
-                collection_name=self.collection_name,
-                query_embedding=query_embedding,
-                top_k=maximum,
-            )
-            memories = self.select_confident_memories(results, minimum, maximum)
+            if retrieval_method is None:
+                retrieval_method = SourceRetriever.retrieval_method({**getattr(entry, "options", {}), **config})
+            if retrieval_method == RETRIEVAL_METHOD_VECTOR or (
+                retrieval_method == RETRIEVAL_METHOD_AUTOMATIC and not query.strip()
+            ):
+                if isinstance(query_embedding, QueryEmbedding):
+                    query_embedding = await query_embedding.get()
+                if not query_embedding:
+                    return []
+                results = await entry.vector_db_backend.async_retrieve_scored_objects(
+                    object_type=MemoryEmbedding, config_subentry=config,
+                    collection_name=self.collection_name, query_embedding=query_embedding,
+                    top_k=maximum,
+                )
+                ranked = results
+            else:
+                results, catalog = await SourceRetriever.async_retrieve_sources(
+                    entry.vector_db_backend, MemoryEmbedding,
+                    {**config, CONF_RETRIEVAL_METHOD: retrieval_method},
+                    self.collection_name, query_embedding, maximum, query=query,
+                )
+                ranked = await asyncio.to_thread(self._rank_memories, query, catalog, results)
+            memories = self.select_confident_memories(ranked, minimum, maximum)
             memory_ids = [memory.id for memory in memories]
             increment_counts = getattr(entry.vector_db_backend, "async_increment_memory_retrieval_counts", None)
             if memory_ids and increment_counts:
