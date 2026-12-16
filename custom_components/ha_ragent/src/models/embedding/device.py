@@ -44,6 +44,8 @@ class Device(SerializableModel, EmbeddableModel):
             "floor_aliases": self.floor_aliases,
             "state": self.state,
             "unit_of_measurement": unit,
+            "current_temperature": attributes.get("current_temperature"),
+            "setpoint": attributes.get("temperature") if self.id.startswith("climate.") else None,
             "attributes": attributes,
             "device_labels": self.device_labels,
             "services": self.services
