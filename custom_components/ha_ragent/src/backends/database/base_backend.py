@@ -46,6 +46,7 @@ class ABaseDbBackend(ABC):
         self.client_options = client_options
         self._lexical_object_cache: dict[str, tuple[Device | LlmTool | Memory, ...]] = {}
         self._lexical_cache_locks: dict[str, asyncio.Lock] = {}
+        self.index_locks: dict[str, asyncio.Lock] = {}
         self._cache_revision = 0
         self._collection_revisions: dict[str, int] = {}
         self._collection_presence: dict[str, bool] = {}
@@ -213,7 +214,7 @@ class ABaseDbBackend(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[MemoryEmbedding]) -> None:
+    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding]) -> None:
         """Insert objects or replace records with the same id."""
         raise NotImplementedError()
 

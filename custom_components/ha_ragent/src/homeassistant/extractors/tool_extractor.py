@@ -32,11 +32,13 @@ from custom_components.ha_ragent.src.models.embedding.tool_metadata import (
 )
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.embedding.schema_constraints import root_property_values
-from custom_components.ha_ragent.src.homeassistant.helpers.power_targets import EXCLUSION_FIELDS, is_native_power_tool
-from custom_components.ha_ragent.src.homeassistant.ragent_api import RAGentAugmentedAPIInstance, resolve_llm_api_id
+from custom_components.ha_ragent.src.homeassistant.ragent_api import resolve_llm_api_id
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.src.translation import RAGentTranslations
+
+from ...models.embedding.tool_embedding import LlmToolEmbedding
+from .indexing import refresh
 
 _logger = BaseLogger(__name__)
 
@@ -203,11 +205,6 @@ class ToolExtractor:
                 *cls._schema_values(properties.get("expected_state", {})),
                 *cls._schema_values(properties.get("expected_states", {})),
             }
-        if not expected_states:
-            expected_states = {
-                "turn_on": ("on",),
-                "turn_off": ("off",),
-            }.get(metadata.canonical_action, ())
         metadata.expected_states = tuple(sorted(str(value).casefold() for value in (expected_states or ())))
         return metadata
 
@@ -284,25 +281,9 @@ class ToolExtractor:
                 _logger.log_string(logging.WARNING, f"Could not extract metadata for tool {name}: {err}")
                 metadata = ToolMetadata()
             translations = getattr(llm_api, "translations", None)
-            is_native_power_control_intent = (
-                isinstance(llm_api, RAGentAugmentedAPIInstance) and is_native_power_tool(tool)
-            )
-            if is_native_power_control_intent:
-                language = (getattr(getattr(llm_api, "llm_context", None), "language", None) or "").split("-", 1)[0].lower()
-                if language in RAGentTranslations.supported_languages():
-                    translations = RAGentTranslations(language)
             if isinstance(cls._unwrapped_tool(tool), getattr(llm, "IntentTool", ())):
                 parameters = cls._parameters_for_prompt(parameters, metadata, translations)
             description = getattr(tool, "description", "")
-            if is_native_power_control_intent and isinstance(translations, RAGentTranslations):
-                parameters = deepcopy(parameters)
-                properties = parameters.setdefault("properties", {})
-                for field in EXCLUSION_FIELDS:
-                    properties[field] = {"type": "array", "items": {"type": "string"},
-                                         "description": translations.get("Tool parameters", field)}
-                if "name" in properties:
-                    properties["name"]["description"] = translations.get("Tool parameters", "power_name")
-                description = translations.tool(cls._unwrapped_tool(tool).intent_type)
             result.append(LlmTool(
                 name=tool.name,
                 description=description,
@@ -426,10 +407,10 @@ class ToolExtractor:
 
         except HomeAssistantError as err:
             _logger.log_string(logging.WARNING, f"Error getting LLM API for tool extraction: {err}")
-            return []
+            raise
         except Exception as err:
             _logger.log_string(logging.ERROR, f"Error extracting tools from LLM API: {err}")
-            return []
+            raise
         finally:
             self._remove_fake_timer_device()
 
@@ -440,47 +421,5 @@ class ToolExtractor:
         tools = await self._async_get_embeddable_tools(subentry)
         return [tool.name for tool in tools or []]
 
-    async def async_embed_exposed_tools(self, subentry_id: str) -> None:
-        total_embedded_tools = 0
-        try:
-            _logger.log_string(logging.DEBUG, "Device embedding function starting, checking for subentries")
-            if not hasattr(self._entry, "subentries") or not self._entry.subentries:
-                _logger.log_string(logging.DEBUG, "No subentries found in config entry. Cannot embed tools.")
-                return
-
-            subentry = self._entry.subentries.get(subentry_id)
-            if not subentry:
-                _logger.log_string(logging.DEBUG, "No matching subentries found for tool embedding.")
-                return
-            try:
-                exposed_tools = await self._async_get_embeddable_tools(subentry)
-                _logger.log_string(logging.DEBUG, f"Tool embedding starting: {len(exposed_tools)} exposed to conversation. ({[tool.name for tool in exposed_tools]})")
-                if not exposed_tools:
-                    collection_name = f"tools_{subentry_id}"
-                    await self._entry.vector_db_backend.async_cleanup_collection(dict(subentry.data), collection_name)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, [])
-                    _logger.log_string(logging.INFO, f"Cleared tool embeddings for empty subentry {subentry_id}")
-                    return
-
-                collection_name = f"tools_{subentry_id}"
-                tool_embeddings = await self._entry.embedder_backend.async_embed_object(
-                    dict(subentry.data), exposed_tools,
-                    getattr(self._entry, "translations", None),
-                )
-
-                if tool_embeddings:
-                    _logger.log_string(logging.DEBUG, f"Saving {len(tool_embeddings)} tool embeddings to collection {collection_name}.")
-                    await self._entry.vector_db_backend.async_replace_collection(dict(subentry.data), collection_name, tool_embeddings)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, exposed_tools)
-                    total_embedded_tools += len(tool_embeddings)
-                else:
-                    _logger.log_string(logging.WARNING, f"No tools to embed for subentry {subentry_id}")
-            except Exception as err:
-                _logger.log_string(logging.ERROR, f"Error in background embedding job for subentry {subentry_id}: {err}")
-        except Exception as err:
-            _logger.log_string(logging.ERROR, f"Error in tool embedding job: {err}")
-        finally:
-            if _logger.is_enabled_for(logging.DEBUG):
-                _logger.log_string(logging.DEBUG, f"Tool embedding function finished with {total_embedded_tools} embedded tools.")
-            else:
-                _logger.log_string(logging.INFO, f"Finished embedding {total_embedded_tools} tools.")
+    async def async_embed_exposed_tools(self, subentry_id: str, *, force: bool = False) -> None:
+        await refresh(self._entry, subentry_id, LlmToolEmbedding, self._async_get_embeddable_tools, force)

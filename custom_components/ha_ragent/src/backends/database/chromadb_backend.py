@@ -203,7 +203,7 @@ class ChromaDbBackend(ABaseDbBackend):
 
         return len(matching_ids)
 
-    def _upsert_object_embeddings(self, collection_name: str, id_field: str, object_embeddings: List[MemoryEmbedding]):
+    def _upsert_object_embeddings(self, collection_name: str, id_field: str, object_embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding]):
         if not object_embeddings:
             return
 
@@ -293,7 +293,7 @@ class ChromaDbBackend(ABaseDbBackend):
              raise
 
     @invalidates_cache
-    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[MemoryEmbedding]) -> None:
+    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding]) -> None:
         try:
             await self.hass.async_add_executor_job(
                 self._upsert_object_embeddings,

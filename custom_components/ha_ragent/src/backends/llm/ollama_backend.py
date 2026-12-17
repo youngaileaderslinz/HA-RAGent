@@ -192,6 +192,9 @@ class OllamaLlmBackend(ALlmBaseBackend):
         else:
             payload["messages"] = self.format_messages_for_backend(messages)
 
+        if kwargs.get("json_mode"):
+            payload["format"] = "json"
+
         if tools:
             payload["tools"] = self.convert_tools_to_model_format(tools)
             required_tool_names, searched_tool_names = self.split_tool_names(tools)

@@ -1,6 +1,7 @@
 """Offline checks for API transport and observable scenario behavior."""
 
 from copy import deepcopy
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -11,6 +12,7 @@ from urllib.error import HTTPError, URLError
 import pytest
 
 from tests.system import run_scenarios as runner
+from tests.system.trace_report import attach_traces
 from tests.system.scenarios import Entity, Scenario, Step, expand_states, load_fixture, load_scenarios, validate_scenarios
 
 
@@ -75,6 +77,49 @@ def run_case(api, fixture, steps, case_id="C90", initial=None, language="en"):
     entities = runner.resolve_entities(api.states(), fixture, set(api.values))
     scenario = Scenario(case_id, "offline test", tuple(steps), initial or {}, language)
     return runner.run_scenario(api, scenario, fixture, entities, "conversation.test", state_timeout=0)
+
+
+def trace_line(text, calls, **overrides):
+    return "DEBUG HA-RAGent tool.execution " + json.dumps({
+        "conversation_id": "session-1", "request_hash": sha256(text.encode()).hexdigest(),
+        "calls": calls, "devices": [], "tools": [], **overrides,
+    }) + "\x1b[0m"
+
+
+@pytest.mark.parametrize("calls,status", [
+    ([], "no_calls"),
+    ([{"outcome": "validation_error"}], "none_dispatched"),
+    ([{"outcome": "execution_error", "dispatched_tool": "turn_on"}], "dispatch_failed"),
+    ([{"outcome": "success", "dispatched_tool": "turn_on"}], "all_dispatched_succeeded"),
+    ([{"outcome": "failed", "dispatched_tool": "turn_off"},
+      {"outcome": "success", "dispatched_tool": "turn_on"}], "mixed_results"),
+])
+def test_trace_keeps_observed_mismatch_independent_of_tool_result(fixture, calls, status):
+    result = run_case(FakeAPI(), fixture, [Step("question", {"states": {"Office Desk Lamp": "on"}})])
+    report = {"results": [result]}
+    assert attach_traces(report, [
+        trace_line("question", [], scheduled=True), trace_line("question", [], conversation_id="other"),
+        trace_line("question", calls),
+    ]) == 0
+    assert result["status"] == "fail"
+    assert result["turns"][0]["state_mismatches"]["Office Desk Lamp"] == {
+        "entity_id": "light.office_42", "expected": "on", "actual": "off",
+    }
+    assert report["execution_summary"]["state_mismatches"] == {status: 1}
+
+
+def test_trace_repeated_questions_require_complete_logs(fixture):
+    result = run_case(FakeAPI(), fixture, [Step("question", {})] * 2)
+    report = {"results": [result]}
+    lines = ["HA-RAGent tool.execution {", trace_line("unrelated", [])]
+    assert attach_traces(report, lines) == 2
+    assert report["execution_summary"]["turns"] == {"missing": 2}
+    lines.append(trace_line("question", []))
+    assert attach_traces(report, lines) == 2
+    assert report["execution_summary"]["turns"] == {"ambiguous": 2}
+    lines.append(trace_line("question", [{"outcome": "duplicate"}]))
+    assert attach_traces(report, lines) == 0
+    assert [turn["execution"]["status"] for turn in result["turns"]] == ["no_calls", "none_dispatched"]
 
 
 def test_catalog_pairs_languages_with_shared_states_and_explicit_timing():
@@ -510,6 +555,16 @@ def test_language_and_base_case_filters_show_copyable_prompts_without_credential
     output = capsys.readouterr().out
     assert "M02-de" in output and "M02-en" not in output
     assert "Schlafzimmer 3" in output
+
+
+def test_catalog_can_guard_but_never_require_changing_unexposed_devices():
+    fixture = load_fixture()
+    hidden = next(name for name, entity in fixture.items() if not entity.exposed)
+    guard = Step("Leave it unchanged", {"states": {hidden: "on"}})
+    validate_scenarios([Scenario("V01", "guard", (guard,), {hidden: "on"})], fixture)
+    change = Step("Change it", {"states": {hidden: "off"}})
+    with pytest.raises(ValueError, match="cannot change unexposed device"):
+        validate_scenarios([Scenario("V02", "change", (guard, change), {hidden: "on"})], fixture)
 
 
 def test_catalog_rejects_a_missing_translation_before_any_requests(tmp_path):

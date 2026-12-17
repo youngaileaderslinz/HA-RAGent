@@ -10,13 +10,18 @@ services:
       - ../custom_components/ha_ragent:/config/custom_components/ha_ragent
 
   ollama:
-    image: ollama/ollama:0.35.0
+    image: &ollama-image ollama/ollama:0.35.0
     container_name: ollama
     restart: unless-stopped
     ports:
       - "11434:11434"
     volumes:
       - ./containers/ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     deploy:
       resources:
         reservations:
@@ -24,6 +29,19 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+  ollama-models:
+    image: *ollama-image
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        ollama show embeddinggemma:latest >/dev/null 2>&1 || ollama pull embeddinggemma:latest
+        ollama show qwen3.5:4b >/dev/null 2>&1 || ollama pull qwen3.5:4b
 
   llamacpp:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b10818
@@ -37,7 +55,8 @@ services:
       LLAMA_CACHE: /models/cache
     command:
       - --hf-repo
-      - Qwen/Qwen3-1.7B-GGUF:Q8_0
+      - ggml-org/Qwen3.5-4B-GGUF:Q4_K_M
+      - --no-mmproj
       - --parallel
       - "1"
       - --ubatch-size
@@ -61,7 +80,7 @@ services:
       LLAMA_CACHE: /models/cache
     command:
       - --hf-repo
-      - nomic-ai/nomic-embed-text-v1.5-GGUF:Q4_K_M
+      - ggml-org/embeddinggemma-300M-GGUF:Q8_0
       - --embeddings
       - --parallel
       - "1"

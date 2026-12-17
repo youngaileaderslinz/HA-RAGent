@@ -33,8 +33,8 @@ def test_default_state_prompt_renders_compact_device_and_memory_facts():
     assert records == [
         {"memory_id": "1234", "content": memory.content},
         {
-            "name": "sensor.desk", "friendly_name": "Desk", "domain": ["sensor"],
-            "state": "0", "unit_of_measurement": "°C",
+            "name": "sensor.desk", "label": "Desk",
+            "state": "0", "unit": "°C",
         },
     ]
     assert "null" not in rendered

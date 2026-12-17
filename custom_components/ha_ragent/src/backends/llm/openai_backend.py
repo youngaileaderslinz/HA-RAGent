@@ -172,6 +172,9 @@ class OpenAiLlmBackend(ALlmBaseBackend):
             },
         }
 
+        if kwargs.get("json_mode"):
+            request["response_format"] = {"type": "json_object"}
+
         if tools:
             request["tools"] = self.convert_tools_to_model_format(tools)
             request["tool_choice"] = "auto"

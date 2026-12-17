@@ -4,9 +4,11 @@ import asyncio
 from collections import OrderedDict
 from contextlib import aclosing
 from dataclasses import replace
+from hashlib import sha256
 from inspect import signature
 import json
 import logging
+import math
 from typing import Any, List, Tuple
 
 from custom_components.ha_ragent.src.homeassistant.extractors.tool_extractor import ToolExtractor
@@ -19,7 +21,7 @@ from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
-from homeassistant.const import CONF_LLM_HASS_API
+from homeassistant.const import CONF_LLM_HASS_API, STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, intent, llm
 from homeassistant.helpers.template import Template
@@ -29,7 +31,6 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, fl
 from custom_components.ha_ragent.src.homeassistant.helpers.history_manager import HistoryManager
 from custom_components.ha_ragent.src.homeassistant.helpers.assistant_stream import AssistantStream
 from custom_components.ha_ragent.src.homeassistant.helpers.message_helper import MessageHelper
-from custom_components.ha_ragent.src.homeassistant.helpers.power_targets import is_native_power_tool
 from custom_components.ha_ragent.src.homeassistant.helpers.tool_helper import ToolHelper
 from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
 from custom_components.ha_ragent.src.homeassistant.helpers.source_retriever import SourceRetriever
@@ -66,19 +67,19 @@ from custom_components.ha_ragent.src.const import (
     CONF_STATE_PROMPT,
     CONF_PROMPT_LAYOUT,
     PROMPT_LAYOUT_COMBINED,
-    CONF_RETRIEVAL_METHOD,
     CONF_MAX_TOOL_CALL_ITERATIONS,
     DOMAIN,
     CONF_ALLOW_QUESTIONS,
     RAGENT_SCHEDULED_REQUEST_PREFIX,
     RAGENT_PREFIXED_SCHEDULED_REQUEST_PROHIBITED_TOOL_NAMES,
     RAGENT_PREFIXED_TOOL_NAMES_BY_NAME,
-    RAGENT_PREFIXED_REQUIRED_TOOL_NAMES,
     RAGENT_WEB_SEARCH_TOOL_NAME,
     RETRIEVAL_METHOD_LEXICAL,
     TRACE,
     TRANSLATION_PROMPT_SCHEDULED_ACTION,
     TRANSLATION_PROMPT_SEARCH_STALLED,
+    TRANSLATION_PROMPT_DEVICE_LOOKUP,
+    TRANSLATION_PROMPT_ROOM_READINGS,
     RAGENT_STREAMING_WORD_LIMIT,
     TRANSLATION_PROMPT_WEB_SEARCH,
     TRANSLATION_PROMPT_WEB_SEARCH_NO_PROGRESS,
@@ -87,9 +88,11 @@ from custom_components.ha_ragent.src.const import (
     TRANSLATION_PROMPT_DEVICES,
     TRANSLATION_PROMPT_MISSING_AREAS,
     TRANSLATION_PROMPT_RECENT_ACTIONS,
+    TRANSLATION_PROMPT_SINGLE_ACTION_REFERENCE,
+    TRANSLATION_PROMPT_TOOL_SUMMARY,
+    TRANSLATION_PROMPT_MEMORIES,
     TRANSLATION_PROMPT_FOLLOW_UP_DEVICES,
     TRANSLATION_PROMPT_READING_REFERENCES,
-    TRANSLATION_PROMPT_MEMORIES,
     TRANSLATION_PROMPT_INSTRUCTIONS,
     TRANSLATION_ERROR_BACKEND,
     TRANSLATION_ERROR_MAX_RETRIES,
@@ -108,6 +111,21 @@ from custom_components.ha_ragent.src.utils import get_setting_value
 
 _logger = BaseLogger(__name__)
 _retrieval_summary_logger = BaseLogger(__name__ + ".retrieval_summary")
+_execution_logger = logging.getLogger(__name__ + ".tool_execution")
+
+
+def _trace_fields(values):
+    """Keep target and outcome details, excluding arbitrary tool payloads and secrets."""
+    allowed = {
+        "name", "entity_id", "area", "floor", "domain", "device_class",
+        "position", "brightness", "minutes", "delay", "state", "status", "success",
+        "failed", "error_code", "targets", "data",
+    }
+    if isinstance(values, dict):
+        return {key: _trace_fields(value) for key, value in values.items() if key in allowed}
+    if isinstance(values, (list, tuple)):
+        return [_trace_fields(value) for value in values]
+    return values if isinstance(values, (str, bool, int, float, type(None))) else None
 
 # Older supported Home Assistant releases do not accept a session context yet.
 _CHAT_SESSION_SUPPORTS_CONTEXT = "context" in signature(chat_session.async_get_chat_session).parameters
@@ -319,6 +337,46 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
             for device in devices
         ]
 
+    @staticmethod
+    def _reported_states(hass: HomeAssistant, result: dict) -> dict[str, str]:
+        """Sample exposed entities named by the tool, without judging completion."""
+        states = {}
+        for key in ("success", "failed"):
+            entities = result.get(key)
+            if not isinstance(entities, list):
+                continue
+            for entity_id in entities:
+                if not isinstance(entity_id, str) or "." not in entity_id or entity_id in states:
+                    continue
+                try:
+                    state = hass.states.get(entity_id)
+                    if state is not None and async_should_expose(hass, "conversation", entity_id):
+                        states[entity_id] = state.state
+                except Exception:
+                    # Optional context must never turn a completed call into
+                    # an apparent execution failure or prompt a duplicate.
+                    _logger.log_string(logging.DEBUG, "Could not read state for a reported tool target")
+        return states
+
+    @staticmethod
+    def _room_readings(hass, devices):
+        """Read exposed sensors at prompt time, returning only room-level facts."""
+        readings = []
+        for device in devices:
+            if not async_should_expose(hass, "conversation", device.id):
+                continue
+            state = hass.states.get(device.id)
+            if not state or state.attributes.get("unit_of_measurement") != device.unit_of_measurement:
+                continue
+            try:
+                if not math.isfinite(float(state.state)):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            readings.append({"area": device.area_name, "measurement": device.friendly_name,
+                             "value": state.state, "unit": device.unit_of_measurement})
+        return readings
+
     async def _async_prompt_model(
         self,
         llm_api: llm.APIInstance,
@@ -331,6 +389,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         continuity: ContinuityContext,
         *,
         scheduled_request: bool = False,
+        execution_trace: list[dict] | None = None,
     ) -> ConversationResult:
         """Process a prompt through the RAGent."""
         timing_logger = TimingLogger(__name__ + ".prompt_model")
@@ -359,14 +418,16 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
         seen_search_results: set[str] = set()
         seen_web_results: set[str] = set()
         web_search_guidance = ""
-        stalled_search_iterations = 0
-        final_response_only = False
+        search_stalled = False
+        device_lookup = False
         tool_calls_overall: List[Tuple[llm.ToolInput, Any]] = []
 
         final_model_speech = ""
         active_candidate_context = list(candidate_context)
         
-        for idx in range(max_tool_call_iterations):
+        # A reply based on the last tool results consumes no tool-call round.
+        for idx in range(max_tool_call_iterations + 1):
+            summary_only = idx == max_tool_call_iterations
             formatted_messages.extend(
                 MessageHelper.message_to_chat_messages(
                     history_manager.message_history[formatted_index:]
@@ -397,28 +458,42 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
             search_loop_blocked = False
             iteration_progress = False
             try:
-                request_tools = [] if final_response_only else tool_list
+                request_tools = [] if summary_only else tool_list
                 request_messages = formatted_messages
                 if web_search_guidance:
                     request_messages = [*request_messages, ChatMessage(role="system", content=web_search_guidance)]
-                if final_response_only:
+                if summary_only:
+                    request_messages = [*request_messages, ChatMessage(
+                        role="system", content=self.entry.translations.prompt(TRANSLATION_PROMPT_TOOL_SUMMARY),
+                    )]
+                elif search_stalled:
                     request_messages = [*request_messages, ChatMessage(
                         role="system", content=self.entry.translations.prompt(TRANSLATION_PROMPT_SEARCH_STALLED),
                     )]
-                _logger.log_payload(
-                    "conversation.llm_request",
-                    level=logging.DEBUG,
-                    iteration=idx + 1,
-                    messages=request_messages,
-                    tools=[tool.to_tool_dict() for tool in request_tools],
-                )
+                elif device_lookup:
+                    request_messages = [*request_messages, ChatMessage(
+                        role="system", content=self.entry.translations.prompt(TRANSLATION_PROMPT_DEVICE_LOOKUP),
+                    )]
+                device_lookup = False
+                if _logger.is_enabled_for(logging.DEBUG):
+                    _logger.log_payload(
+                        "conversation.llm_request",
+                        level=logging.DEBUG,
+                        iteration=idx + 1,
+                        messages=request_messages,
+                        tools=[tool.to_tool_dict() for tool in request_tools],
+                    )
 
                 timing_logger.reset_timing()
                 response_stream = AssistantStream(self.entry.llm_backend.async_send_chat_request(
                     dict(self.subentry.data),
                     request_messages,
                     request_tools,
-                ), omit_links=web_search_available)
+                ), omit_links=web_search_available, device_names={
+                    candidate["name"].casefold(): candidate["friendly_name"]
+                    for candidate in active_candidate_context
+                    if isinstance(candidate.get("name"), str) and candidate.get("friendly_name")
+                })
                 buffered_deltas: list[dict[str, str]] = []
                 speech_stream_started = False
 
@@ -448,9 +523,14 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 assistant_content = response_stream.response
                 timing_logger.log_timed_string(logging.DEBUG, f"LLM iteration {idx + 1} completed")
 
-                tool_calls_in_iteration = (
-                    [] if final_response_only else tool_helper.parse_tool_calls(response_stream.tool_calls)
-                )
+                if summary_only and response_stream.tool_calls:
+                    intent_response = intent.IntentResponse(language=user_input.language)
+                    intent_response.async_set_error(
+                        intent.IntentResponseErrorCode.FAILED_TO_HANDLE,
+                        self.entry.translations.error(TRANSLATION_ERROR_MAX_RETRIES),
+                    )
+                    return ConversationResult(response=intent_response, conversation_id=user_input.conversation_id)
+                tool_calls_in_iteration = tool_helper.parse_tool_calls(response_stream.tool_calls)
                 tool_calls_in_iteration = [
                     tool_helper.normalize_exposed_tool_call(call, exposed_tool_names) or call
                     for call in tool_calls_in_iteration
@@ -482,6 +562,11 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 
                 for tool_call in tool_calls_in_iteration:
                     tool_name = tool_call.tool_name
+                    trace = None
+                    if execution_trace is not None:
+                        trace = dict(iteration=idx + 1, call_id=tool_call.id, tool=tool_name,
+                                     arguments=_trace_fields(tool_call.tool_args), outcome="not_exposed")
+                        execution_trace.append(trace)
                     is_search_tool = tool_helper.is_semantic_search_tool(tool_name)
                     is_web_search = tool_name == RAGENT_PREFIXED_TOOL_NAMES_BY_NAME[RAGENT_WEB_SEARCH_TOOL_NAME]
                     call_signature = tool_helper.tool_call_signature(tool_call)
@@ -499,6 +584,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                     pending_tools[pending_name] = recovered[0]
                                     recovery_budget -= 1
                         if pending_name in pending_tools:
+                            if trace is not None:
+                                trace["outcome"] = "schema_recovery"
                             history_manager.append_message(MessageHelper.create_tool_failure_message(
                                 agent_id=user_input.agent_id,
                                 tool_call_id=tool_call.id,
@@ -523,6 +610,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                         continue
 
                     if call_signature in failed_signatures:
+                        if trace is not None:
+                            trace["outcome"] = "previously_failed"
                         search_loop_blocked = search_loop_blocked or is_search_tool
                         history_manager.append_message(
                             MessageHelper.create_tool_failure_message(
@@ -538,6 +627,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                         call_signature in executed_signatures_in_iteration
                         or is_search_tool and call_signature in completed_search_signatures
                     ):
+                        if trace is not None:
+                            trace["outcome"] = "duplicate"
                         search_loop_blocked = search_loop_blocked or is_search_tool
                         history_manager.append_message(
                             MessageHelper.create_tool_failure_message(
@@ -552,6 +643,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     executed_signatures_in_iteration.add(call_signature)
 
                     if not llm_api:
+                        if trace is not None:
+                            trace["outcome"] = "api_unavailable"
                         _logger.log_string(logging.INFO, f"LLM API not available, skipping tool execution for tool: {tool_name}")
                         history_manager.append_message(
                             MessageHelper.create_tool_failure_message(
@@ -563,19 +656,31 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                         )
                     else:
                         try:
+                            if trace is not None:
+                                trace["outcome"] = "validation_error"
                             is_custom_api = isinstance(llm_api, RAGentAugmentedAPIInstance)
                             is_custom_search_tool = tool_helper.is_scheduled_action_tool(tool_name)
-                            sanitized_tool_call = tool_helper.sanitize_tool_call(
-                                tool_call, active_candidate_context,
-                                request_text=getattr(user_input, "text", request_query),
-                            )
-                            
+                            sanitized_tool_call = tool_helper.sanitize_tool_call(tool_call, active_candidate_context)
+
                             if is_custom_api and is_custom_search_tool:
                                 llm_api.set_scheduling_context(request_query, formatted_messages, active_candidate_context, continuity)
 
+                            if trace is not None:
+                                trace.update(dispatched_tool=sanitized_tool_call.tool_name,
+                                             dispatched_arguments=_trace_fields(sanitized_tool_call.tool_args),
+                                             outcome="execution_error")
                             tool_result = await llm_api.async_call_tool(sanitized_tool_call)
                             parsed_tool_result = tool_helper.parse_tool_results(tool_result)
                             tool_succeeded = MessageHelper.tool_result_succeeded(parsed_tool_result)
+                            if not is_search_tool and not is_web_search:
+                                observed = RAGent._reported_states(self.hass, parsed_tool_result)
+                                if observed:
+                                    parsed_tool_result = {**parsed_tool_result, "observed_states": observed}
+                                    if trace is not None:
+                                        trace["observed_states"] = observed
+                            if trace is not None:
+                                trace.update(outcome="success" if tool_succeeded else "failed",
+                                             result=_trace_fields(parsed_tool_result))
                             if is_web_search and tool_succeeded:
                                 # Compare evidence, not query wording or ranking. Keep
                                 # tools available so the model can change strategy.
@@ -636,6 +741,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                                 if key not in {"parameters", "metadata", "description"}
                                             }}
                                     if selected_devices:
+                                        device_lookup = True
                                         active_candidate_context = tool_helper.merge_candidates(active_candidate_context, selected_devices)
                                         llm_api.refresh_search_candidates(active_candidate_context)
                                 if not compact_search:
@@ -686,6 +792,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                 )
                             )
                         except Exception as tool_err:
+                            if trace is not None:
+                                trace["exception"] = type(tool_err).__name__
                             _logger.log_string(logging.ERROR, f"Error executing tool {tool_name}: {MessageHelper.exception_error_text(tool_err)}")
                             tool_result_msg = MessageHelper.create_tool_failure_message(
                                 agent_id=user_input.agent_id,
@@ -717,20 +825,11 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 final_model_speech = message_content.strip()
                 break
 
-            if search_loop_blocked and not iteration_progress:
-                stalled_search_iterations += 1
-                # Allow one round to revise the search before disabling tools.
-                final_response_only = (
-                    stalled_search_iterations >= 2 or idx + 2 == max_tool_call_iterations
-                )
-            else:
-                stalled_search_iterations = 0
+            # Repeated evidence is useful feedback, not a reason to take away
+            # the model's ability to change strategy or operate a device.
+            search_stalled = search_loop_blocked and not iteration_progress
 
-            if idx + 1 == max_tool_call_iterations:
-                intent_response = intent.IntentResponse(language=user_input.language)
-                intent_response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, self.entry.translations.error(TRANSLATION_ERROR_MAX_RETRIES))
-                return ConversationResult(response=intent_response, conversation_id=user_input.conversation_id)
-            
+
         intent_response = intent.IntentResponse(language=user_input.language)
 
         continue_conversation = False
@@ -792,7 +891,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 chat_log.llm_api = llm_api
                 history_manager = HistoryManager(runtime_options=self.runtime_options)
 
-                retrieval_method = get_setting_value(CONF_RETRIEVAL_METHOD, self.runtime_options)
+                retrieval_method = SourceRetriever.retrieval_method(self.runtime_options)
                 min_memories = get_setting_value(CONF_MIN_MEMORIES_TO_EXTRACT, self.runtime_options)
                 max_memories = get_setting_value(CONF_MAX_MEMORIES_TO_EXTRACT, self.runtime_options)
                 min_devices = get_setting_value(CONF_MIN_DEVICES_TO_EXTRACT, self.runtime_options)
@@ -804,7 +903,6 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 min_devices = min(min_devices, max_devices)
                 min_tools = min(min_tools, max_tools)
 
-                requires_embedding = retrieval_method != RETRIEVAL_METHOD_LEXICAL or max_memories > 0
                 current_area, current_floor = self._get_current_device_location(llm_context, scheduled_context)
                 current_area_name = current_area.name if current_area else ""
                 current_floor_name = current_floor.name if current_floor else ""
@@ -813,7 +911,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                 retrieval_query = scheduled_context.retrieval_query(user_input.text) if scheduled_context else user_input.text
 
                 query_embedding: QueryEmbedding | None = None
-                if requires_embedding:
+                if retrieval_method != RETRIEVAL_METHOD_LEXICAL:
                     query_embedding = QueryEmbedding(
                         lambda: self._async_embed_retrieval_text(
                             HistoryRetriever.build_retrieval_text(retrieval_query)
@@ -845,10 +943,23 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     continuity=continuity
                 )
 
+                def exposed_state(device):
+                    if not async_should_expose(self.hass, "conversation", device.id):
+                        return None
+                    state = self.hass.states.get(device.id)
+                    if state is None or state.state == STATE_UNAVAILABLE:
+                        return None
+                    return state
+
+                def eligible(device):
+                    return exposed_state(device) is not None
+
                 async with asyncio.TaskGroup() as retrieval_tasks:
                     memory_task = retrieval_tasks.create_task(
                         retriever.async_retrieve_memories(
                             query_embedding,
+                            query=retrieval_query,
+                            retrieval_method=retrieval_method,
                             minimum=min_memories,
                             maximum=max_memories,
                         )
@@ -859,6 +970,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                                 query_embedding,
                                 retrieval_query,
                                 minimum=min_devices,
+                                predicate=eligible,
                                 maximum=max_devices,
                                 continuity=continuity,
                                 retrieval_method=retrieval_method,
@@ -876,28 +988,13 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                             retrieval_method=retrieval_method,
                             llm_api=llm_api,
                             continuity=continuity,
+                            device_task=device_task,
                         )
                     ) if llm_api else None
                 
                 retrieved_memories = memory_task.result() if memory_task else []
                 retrieved_devices = device_task.result() if device_task else []
                 retrieved_tools = tool_task.result() if tool_task else []
-                if (isinstance(llm_api, RAGentAugmentedAPIInstance) and max_tools >= 2
-                        and retriever.follow_up_devices and not continuity.latest_target_groups):
-                    # A room-only reply can identify a target without restating
-                    # the action. Keep both power directions available for it.
-                    domains = {domain for device in retriever.follow_up_devices for domain in device.domain or ()}
-                    if any(self.hass.services.has_service(domain, "turn_on")
-                           or self.hass.services.has_service(domain, "turn_off") for domain in domains):
-                        excluded = set(get_setting_value(CONF_EXCLUDED_TOOLS, self.runtime_options) or ())
-                        power = ToolExtractor.tools_from_api(llm_api, [
-                            tool.name for tool in llm_api.tools if is_native_power_tool(tool)
-                            and tool.name not in excluded and tool.name.rsplit("__", 1)[-1] not in excluded
-                        ])
-                        required = [tool for tool in retrieved_tools if tool.name in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES]
-                        optional = {tool.name: tool for tool in [*power, *retrieved_tools]
-                                    if tool.name not in RAGENT_PREFIXED_REQUIRED_TOOL_NAMES}
-                        retrieved_tools = [*required, *list(optional.values())[:int(max_tools)]]
                 retrieved_tools = self._exclude_prohibited_scheduled_request_tools(retrieved_tools, is_scheduled_request)
 
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Retrieval completed")
@@ -911,16 +1008,14 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
                 device_list = []
                 for device in retrieved_devices:
-                    if not async_should_expose(self.hass, "conversation", device.id):
-                        continue
-                    st = self.hass.states.get(device.id)
+                    st = exposed_state(device)
                     if st is None:
                         continue
 
-                    device_list.append(replace(
-                        device, state=st.state,
-                        attributes=Device.clean_attributes(device.domain, st.attributes),
-                    ))
+                    attributes = Device.clean_attributes(device.domain, st.attributes)
+                    if device.id.startswith("climate."):
+                        attributes.setdefault("unit_of_measurement", self.hass.config.units.temperature_unit)
+                    device_list.append(replace(device, state=st.state, attributes=attributes))
 
                 candidate_context = self._candidate_context_from_devices(device_list)
                 _logger.log_payload("conversation.prompt_context",
@@ -956,6 +1051,8 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     return ConversationResult(response=intent_response, conversation_id=user_input.conversation_id)
 
                 rule_prompt_content, state_prompt_content = rendered_prompts
+                if language := getattr(user_input, "language", None):
+                    state_prompt_content += "\n\n" + json.dumps({"response_language": language})
                 follow_up_ids = {device.id for device in retriever.follow_up_devices}
                 follow_up_targets = [device.id for device in device_list if device.id in follow_up_ids]
                 reading_ids = {device.id for device in retriever.reading_reference_devices}
@@ -968,20 +1065,34 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     state_prompt_content += "\n\n" + self.entry.translations.prompt(
                         TRANSLATION_PROMPT_FOLLOW_UP_DEVICES,
                     ).format(targets=", ".join(follow_up_targets))
-                if retriever.missing_requested_areas:
+                room_readings = []
+                if (retriever.additional_readings and len(device_list) == len(retrieved_devices)
+                        and all(device.id in state_prompt_content for device in device_list)):
+                    room_readings = RAGent._room_readings(self.hass, retriever.additional_readings)
+                if room_readings:
+                    state_prompt_content += "\n\n" + self.entry.translations.prompt(
+                        TRANSLATION_PROMPT_ROOM_READINGS,
+                    ).format(readings=json.dumps(room_readings, ensure_ascii=False))
+                missing_areas = retriever.missing_requested_areas - {item["area"].casefold() for item in room_readings}
+                if missing_areas:
                     state_prompt_content += "\n\n" + self.entry.translations.prompt(
                         TRANSLATION_PROMPT_MISSING_AREAS,
-                    ).format(areas=", ".join(sorted(retriever.missing_requested_areas)))
-                if continuity.latest_target_groups:
+                    ).format(areas=", ".join(sorted(missing_areas)))
+                if continuity.latest_target_groups and not reading_targets:
+                    names = {device.id: device.friendly_name for device in device_list}
+                    previous_ids = {key for group in continuity.latest_target_groups for key in group.entities}
                     recent_actions = [{
                         "tool": group.tool,
-                        "entities": group.entities[:4],
-                        **({"other_entities": len(group.entities) - 4} if len(group.entities) > 4 else {}),
-                        **{field: getattr(group, field)[:4] for field in ("areas", "floors", "domains") if getattr(group, field)},
-                    } for group in continuity.latest_target_groups[:4]]
+                        "entities": [{"id": key, "name": names.get(key)} for key in group.entities],
+                        **{field: getattr(group, field) for field in ("areas", "floors", "domains") if getattr(group, field)},
+                    } for group in continuity.latest_target_groups]
                     state_prompt_content += "\n\n" + self.entry.translations.prompt(
                         TRANSLATION_PROMPT_RECENT_ACTIONS,
                     ).format(actions=json.dumps(recent_actions, ensure_ascii=False, separators=(",", ":")))
+                    if len(previous_ids) == 1 and previous_ids <= names.keys() and not follow_up_targets:
+                        state_prompt_content += "\n" + self.entry.translations.prompt(
+                            TRANSLATION_PROMPT_SINGLE_ACTION_REFERENCE,
+                        ).format(target=next(iter(previous_ids)))
                 if _retrieval_summary_logger.is_enabled_for(logging.DEBUG):
                     _retrieval_summary_logger.log_payload(
                         "retrieval.summary", level=logging.DEBUG,
@@ -1031,6 +1142,7 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
 
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Prompt history prepared")
 
+                execution_trace = [] if _execution_logger.isEnabledFor(logging.DEBUG) else None
                 result = await self._async_prompt_model(
                     llm_api,
                     user_input,
@@ -1041,7 +1153,18 @@ class RAGent(ConversationEntity, AbstractConversationAgent, RAGentEntity):
                     retrieval_query,
                     continuity,
                     scheduled_request=is_scheduled_request,
+                    execution_trace=execution_trace,
                 )
+                if execution_trace is not None:
+                    _execution_logger.debug("HA-RAGent tool.execution %s", json.dumps({
+                        "conversation_id": result.conversation_id,
+                        "request_hash": sha256(user_input.text.encode()).hexdigest(),
+                        "scheduled": is_scheduled_request, "calls": execution_trace,
+                        "additional_reading_areas": [item["area"] for item in room_readings],
+                        "recent_action_targets": [list(group.entities) for group in continuity.latest_target_groups],
+                        "devices": [device.id for device in device_list],
+                        "tools": [tool.name for tool in retrieved_tools],
+                    }, default=str))
                 timing_logger.log_timed_string(level=logging.DEBUG, message="Model and tool processing")
                 return result
         except Exception as err:

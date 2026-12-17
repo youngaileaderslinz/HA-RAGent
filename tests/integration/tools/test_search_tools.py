@@ -66,6 +66,7 @@ def test_exact_device_search_uses_local_names_and_keeps_each_batch_bounded(compa
     settings[const.CONF_MAX_DEVICES_TO_EXTRACT] = 2
     devices = asyncio.run(entry.vector_db_backend.async_get_lexical_objects(DeviceEmbedding))
     devices[1].aliases = ["Schreibtischlampe im Büro"]
+    search.set_search_context(latest_request="Schreibtischlampe im Bu\u0308ro.")
 
     first = asyncio.run(search._async_call(SimpleNamespace(tool_args={
         "search_queries": ["light.office_3", "Schreibtischlampe im Bu\u0308ro", "Office light 2"],
@@ -75,6 +76,8 @@ def test_exact_device_search_uses_local_names_and_keeps_each_batch_bounded(compa
     })))
 
     assert [item["entity_id"] for item in first["results"]] == ["light.office_3", "light.office_1"]
+    assert first["results"][1]["matched_alias"] == "Schreibtischlampe im Büro"
+    assert "matched_alias" not in first["results"][0]
     assert [item["entity_id"] for item in second["results"]] == ["light.office_2", "light.office_0"]
     assert all(item["rationale"] == "name_match" for item in first["results"] + second["results"])
     assert first["unreturned_queries"] == ["Office light 2"]
@@ -215,7 +218,7 @@ def test_semantic_search_schema_explains_parallel_structured_capabilities() -> N
     assert "capabilities" not in schema.get("required", [])
     assert "position" in schema["properties"]["search_queries"]["description"]
     capability_description = schema["properties"]["capabilities"]["description"]
-    assert "turn_on" in capability_description
+    assert all(term in capability_description for term in ("action", "domain", "in order", "{}"))
     action_schema = schema["properties"]["capabilities"]["items"]["properties"]["action"]
     assert "canonical action ID" in action_schema["description"]
     assert "action" not in schema["properties"]["capabilities"]["items"].get("required", [])

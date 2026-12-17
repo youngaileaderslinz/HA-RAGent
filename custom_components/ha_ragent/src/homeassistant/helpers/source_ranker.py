@@ -59,12 +59,14 @@ class SourceRanker:
                 for name in names
             )
             index = lexical_index(documents)
-            tfidf = index.scores(query)
+            tfidf = dict(zip(names, index.scores(query)))
             matches = index.match_scores(query)
             for position, name in enumerate(names):
                 exact, fuzzy = matches.get(position, (0.0, 0.0))
-                scores[name] = max(tfidf[position], exact, 0.5 * fuzzy)
-            ordered = sorted(names, key=lambda name: (-scores[name], name))
+                scores[name] = max(tfidf[name], exact, 0.5 * fuzzy)
+            # A common field (e.g. a room or domain) can give many items the
+            # same exact score. Prefer corroboration across the other fields.
+            ordered = sorted(names, key=lambda name: (-scores[name], -tfidf[name], name))
         if ranking_evidence is not None:
             ranking_evidence[method] = scores
         return [candidates[name] for name in ordered[:limit]]
@@ -368,6 +370,7 @@ class SourceRanker:
             candidates,
             key=lambda item_key: (
                 -fused.get(item_key, 0.0),
+                -lexical_scores.get(item_key, 0.0),
                 vector_positions.get(item_key, len(vector_ranking) + 1),
             ),
         )
@@ -400,6 +403,11 @@ class SourceRanker:
                 )
             )
         ]
+        # A shared alias can fill the internal pool before the one owner
+        # matching the requested room is reached. Break overflow ties with
+        # the identity and location evidence already computed for fusion.
+        if len(identity_keys) > limit and metadata_scores:
+            identity_keys.sort(key=metadata_scores.__getitem__, reverse=True)
         if identity_keys:
             selected_keys = [
                 *identity_keys[:limit],

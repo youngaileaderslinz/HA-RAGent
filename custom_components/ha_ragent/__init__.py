@@ -4,7 +4,8 @@ from typing import Any
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.config_entries import ConfigEntryState, OperationNotAllowed
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.components.homeassistant.exposed_entities import async_listen_entity_updates
 from homeassistant.helpers import llm
 
 from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
@@ -187,8 +188,29 @@ async def _async_run_startup_embeddings(hass: HomeAssistant, entry: RAGentConfig
         running_entries.discard(entry.entry_id)
 
 async def _async_forward_platforms_after_embeddings(hass: HomeAssistant, entry: RAGentConfigEntry) -> None:
-    """Make conversation entities available only after their indexes are ready."""
+    """Subscribe before discovery so changes during startup are reconciled too."""
+    pending = False
+    starting = True
+    task = None
+
+    async def refresh() -> None:
+        nonlocal pending
+        while pending:
+            await asyncio.sleep(1)
+            pending = False
+            await _async_run_startup_embeddings(hass, entry)
+
+    @callback
+    def changed() -> None:
+        nonlocal pending, task
+        pending = True
+        if not starting and (task is None or task.done()):
+            task = entry.async_create_background_task(hass, refresh(), "Refresh Assist exposure")
+
+    entry.async_on_unload(async_listen_entity_updates(hass, "conversation", changed))
     await _async_run_startup_embeddings(hass, entry)
+    await refresh()
+    starting = False
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.data.setdefault(DOMAIN, {}).setdefault("forwarded_platforms", set()).add(entry.entry_id)
 

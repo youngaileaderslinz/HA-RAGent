@@ -2,6 +2,8 @@ import json
 from dataclasses import dataclass
 from unittest.mock import Mock
 
+import pytest
+
 from custom_components.ha_ragent.src.homeassistant.helpers import (
     tool_helper as tool_helper_module,
 )
@@ -12,6 +14,18 @@ from custom_components.ha_ragent.src.models.embedding.tool_metadata import ToolM
 
 def _call(name, arguments):
     return {"function": {"name": name, "arguments": arguments}}
+
+
+@pytest.mark.parametrize("arguments", [
+    {"area": "Studio", "level": 35},
+    {"name": "light.alpha"},
+    {"area": "Studio", "exclude_entities": ["light.alpha"]},
+])
+def test_sanitizer_preserves_model_scope_and_settings(arguments):
+    tool = LlmTool("Vendor", "", metadata=ToolMetadata(is_domain_aware=True))
+    helper = ToolHelper(Mock(), [tool])
+    call = tool_helper_module.ToolInput(tool_name=tool.name, tool_args=arguments.copy())
+    assert helper.sanitize_tool_call(call, []).tool_args == arguments
 
 
 def test_sanitizer_keeps_explicit_room_with_duplicate_device_names() -> None:
@@ -30,6 +44,17 @@ def test_sanitizer_keeps_explicit_room_with_duplicate_device_names() -> None:
     }
 
 
+def test_sanitizer_reports_only_conflicting_fields_without_loosening_scope():
+    tool = LlmTool("Vendor", "", metadata=ToolMetadata(is_domain_aware=True))
+    helper = ToolHelper(Mock(), [tool])
+    arguments = {"name": "vendor.a", "domain": ["vendor"], "device_class": ["unknown"], "area": "Studio"}
+    call = tool_helper_module.ToolInput(tool_name=tool.name, tool_args=arguments.copy())
+    with pytest.raises(ValueError, match="fields: device_class") as error:
+        helper.sanitize_tool_call(call, [{"name": "vendor.a", "domain": ["vendor"], "area": "Studio"}])
+    assert "area" not in str(error.value)
+    assert call.tool_args == arguments
+
+
 def test_sanitizer_keeps_canonical_id_for_entity_id_schema() -> None:
     tool = LlmTool("VendorAction", "", metadata=ToolMetadata(is_area_aware=True),
                    parameters={"properties": {"entity_id": {}, "area": {}}})
@@ -46,6 +71,16 @@ def test_sanitizer_keeps_canonical_id_for_entity_id_schema() -> None:
     assert result.tool_args == {"entity_id": "light.bedroom_desk", "area": "Bedroom"}
 
 
+@pytest.mark.parametrize("field", ["name", "entity_id"])
+def test_scalar_targets_reject_lists_before_dispatch(field):
+    tool = LlmTool("Vendor", "", metadata=ToolMetadata(is_domain_aware=True),
+                   parameters={"properties": {field: {"type": "string"}}})
+    helper = ToolHelper(Mock(), [tool])
+    [call] = helper.parse_tool_calls([_call(tool.name, {field: ["zone.a", "zone.b"]})])
+    with pytest.raises(ValueError, match="separate call"):
+        helper.sanitize_tool_call(call, [])
+
+
 def test_sanitizer_preserves_explicit_entity_id_list_for_exclusion_request() -> None:
     tool = LlmTool(
         "VendorAction", "",
@@ -59,10 +94,15 @@ def test_sanitizer_preserves_explicit_entity_id_list_for_exclusion_request() -> 
     sanitized = helper.sanitize_tool_call(
         call,
         [{"name": "fan.tower", "friendly_name": "Tower Fan"}],
-        request_text="Turn on all fans except the tower fan.",
     )
 
     assert sanitized.tool_args == arguments
+
+
+def test_action_response_keeps_the_native_evidence_without_inventing_success():
+    response = {"response_type": "action_done", "data": {"success": [], "failed": []}}
+    assert ToolHelper.parse_tool_results(response) == response
+    assert "success" not in response
 
 
 def test_parse_current_home_assistant_tool_result(monkeypatch) -> None:

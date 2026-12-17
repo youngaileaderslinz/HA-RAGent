@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace
 
 from custom_components.ha_ragent.src.backends.llm.base_backend import ALlmBaseBackend
+from custom_components.ha_ragent.src.backends.llm.ollama_backend import OllamaLlmBackend
 from custom_components.ha_ragent.src.backends.llm.openai_backend import OpenAiLlmBackend
 from custom_components.ha_ragent.src.const import RAGENT_PREFIXED_REQUIRED_TOOL_NAMES
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
@@ -25,6 +26,26 @@ def test_tool_serialization_is_stable_when_retrieval_ranking_changes():
     ]
     assert tools == original
     assert first[-1] == tools[0].to_tool_dict()
+
+
+def test_ollama_preserves_assistant_text_and_tool_calls():
+    backend = OllamaLlmBackend(SimpleNamespace(), {})
+    functions = [{"name": "Custom", "arguments": {"name": name}} for name in ("alpha", "beta")]
+    history = [
+        {"role": "assistant", "content": "Checking both.", "tool_calls": [
+            {"id": str(i), "type": "function", "function": f} for i, f in enumerate(functions)
+        ]},
+        {"role": "tool", "tool_name": "Custom", "tool_call_id": "0", "content": {"value": 1}},
+        {"role": "tool", "tool_name": "Custom", "tool_call_id": "1", "content": {"value": 2}},
+        {"role": "assistant", "content": "Both checked."},
+    ]
+    original = deepcopy(history)
+    prepared = backend.format_messages_for_backend(history)
+    assert prepared[0]["content"] == "Checking both."
+    assert [call["function"] for call in prepared[0]["tool_calls"]] == functions
+    assert [json.loads(item["content"])["value"] for item in prepared[1:3]] == [1, 2]
+    assert prepared[-1] == history[-1]
+    assert history == original
 
 
 def test_openai_history_uses_compact_unicode_json_without_changing_data():

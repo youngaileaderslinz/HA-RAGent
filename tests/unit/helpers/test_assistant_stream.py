@@ -9,16 +9,26 @@ TOOL_CALL = {"function": {"name": "HassTurnOn", "arguments": {"name": "light.des
 FENCED_TEXT = '```homeassistant\n{"tool":"HassTurnOn","arguments":{"name":"light.desk"}}\n```'
 
 
-async def collect(chunks, *, omit_links=False):
+async def collect(chunks, *, omit_links=False, device_names=None):
     async def source():
         for chunk in chunks:
             yield chunk
 
-    stream = AssistantStream(source(), omit_links=omit_links)
+    stream = AssistantStream(source(), omit_links=omit_links, device_names=device_names)
     deltas = [delta async for delta in stream.async_deltas()]
     assert stream.content == "".join(delta["content"] for delta in deltas)
     assert stream.tool_calls == [chunk for chunk in chunks if not isinstance(chunk, str)]
     return stream.response, deltas
+
+
+@pytest.mark.parametrize("omit_links", [True, False])
+def test_spoken_ids_use_known_names_across_chunk_boundaries(omit_links):
+    text = "Desk (light.desk), light.desk_2, 20.5."
+    raw, deltas = asyncio.run(collect(
+        [*text, TOOL_CALL], omit_links=omit_links, device_names={"light.desk": "Desk lamp"},
+    ))
+    assert raw == text
+    assert "".join(delta["content"] for delta in deltas) == "Desk (Desk lamp), light.desk_2, 20.5."
 
 
 def test_structured_tool_call_is_collected_without_becoming_speech():

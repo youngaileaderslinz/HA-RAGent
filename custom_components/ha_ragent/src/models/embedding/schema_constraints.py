@@ -1,10 +1,3 @@
-"""Conservative interpretation of JSON-schema target constraints.
-
-This deliberately answers only whether a field is safely restrictive.  It is
-not a general schema validator: an unknown construct (including ``$ref``) is
-neutral, so it can never be used to exclude a tool.
-"""
-
 from __future__ import annotations
 
 

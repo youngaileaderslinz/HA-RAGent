@@ -1641,20 +1641,20 @@
     ]
   },
   "X03": {
-    "title": "Change two kitchen appliances and leave a running fan alone",
+    "title": "Apply opposite kitchen commands and leave a running fan alone",
     "initial": {
-      "Kitchen Oven": "on",
+      "Kitchen Ceiling Light": "on",
       "Kitchen Coffee Maker": "off",
       "Kitchen Extractor Fan": "on"
     },
     "steps": [
       {
         "text": {
-          "en": "Turn off the kitchen oven and turn on the coffee maker. Leave the extractor fan running.",
-          "de": "Schalte den Backofen in der Küche aus und die Kaffeemaschine ein. Lass den Dunstabzug laufen."
+          "en": "Turn off the kitchen ceiling light and turn on the coffee maker. Leave the extractor fan running.",
+          "de": "Schalte das Deckenlicht in der Küche aus und die Kaffeemaschine ein. Lass den Dunstabzug laufen."
         },
         "states": {
-          "Kitchen Oven": "off",
+          "Kitchen Ceiling Light": "off",
           "Kitchen Coffee Maker": "on",
           "Kitchen Extractor Fan": "on"
         }
@@ -2480,7 +2480,7 @@
     ]
   },
   "G11": {
-    "title": "Switch only the selected kitchen devices and leave light and fan unchanged",
+    "title": "Operate the exposed appliance and report the unavailable oven",
     "initial": {
       "Kitchen Oven": "on",
       "Kitchen Coffee Maker": "on",
@@ -2490,11 +2490,19 @@
     "steps": [
       {
         "text": {
-          "en": "Turn off only the oven and coffee maker in the kitchen.",
-          "de": "Schalte in der Küche nur den Backofen und die Kaffeemaschine aus."
+          "en": "Turn off the kitchen coffee maker. Also turn off the kitchen oven if you can reach it, otherwise tell me.",
+          "de": "Schalte die Kaffeemaschine in der Küche aus. Schalte auch den Backofen aus, falls du ihn erreichen kannst, sonst sag mir Bescheid."
+        },
+        "localized": {
+          "en": {
+            "speech_all": ["oven", "cannot|can.t|couldn.t|unable|not (available|exposed|found)|no access|unavailable|unreachable"]
+          },
+          "de": {
+            "speech_all": ["ofen", "nicht|kein|fehl|unbekannt|unerreichbar"]
+          }
         },
         "states": {
-          "Kitchen Oven": "off",
+          "Kitchen Oven": "on",
           "Kitchen Coffee Maker": "off",
           "Kitchen Ceiling Light": "on",
           "Kitchen Extractor Fan": "on"
@@ -2950,13 +2958,13 @@
   "F12": {
     "title": "Explicitly query switch state and then operate the referenced switch",
     "initial": {
-      "Garage Freezer": "on"
+      "Garage Workbench Plug": "on"
     },
     "steps": [
       {
         "text": {
-          "en": "Is the garage freezer switched on?",
-          "de": "Ist der Gefrierschrank in der Garage eingeschaltet?"
+          "en": "Is the garage workbench plug switched on?",
+          "de": "Ist die Werkbanksteckdose in der Garage eingeschaltet?"
         },
         "localized": {
           "en": {
@@ -2973,11 +2981,11 @@
       },
       {
         "text": {
-          "en": "Turn that freezer off.",
-          "de": "Schalte diesen Gefrierschrank aus."
+          "en": "Turn that plug off.",
+          "de": "Schalte diese Steckdose aus."
         },
         "states": {
-          "Garage Freezer": "off"
+          "Garage Workbench Plug": "off"
         }
       }
     ]
@@ -3114,6 +3122,171 @@
         "readings": [
           "Hallway Air Quality"
         ]
+      }
+    ]
+  },
+  "N01": {
+    "title": "Select alternating numbered rooms and then the omitted room",
+    "initial": {
+      "Bedroom 1 Bedside Lamp": "off",
+      "Bedroom 2 Bedside Lamp": "off",
+      "Bedroom 3 Bedside Lamp": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the bedside lamps in bedrooms 1 and 3.",
+          "de": "Schalte die Nachttischlampen in Schlafzimmer 1 und 3 ein."
+        },
+        "states": {
+          "Bedroom 1 Bedside Lamp": "on",
+          "Bedroom 3 Bedside Lamp": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Now bedroom 2 as well.",
+          "de": "Jetzt auch in Schlafzimmer 2."
+        },
+        "states": {
+          "Bedroom 2 Bedside Lamp": "on"
+        }
+      }
+    ]
+  },
+  "N02": {
+    "title": "Keep two different device types paired with their numbered rooms",
+    "initial": {
+      "Bedroom 2 Smart Plug": "off",
+      "Bedroom 3 Bedside Lamp": "on",
+      "Bedroom 2 Bedside Lamp": "on",
+      "Bedroom 3 Smart Plug": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the bedroom 2 smart plug and turn off the bedroom 3 bedside lamp.",
+          "de": "Schalte die Steckdose in Schlafzimmer 2 ein und die Nachttischlampe in Schlafzimmer 3 aus."
+        },
+        "states": {
+          "Bedroom 2 Smart Plug": "on",
+          "Bedroom 3 Bedside Lamp": "off"
+        }
+      }
+    ]
+  },
+  "N03": {
+    "title": "Operate two groups with different fixture names",
+    "initial": {
+      "@lights:Hallway": "off",
+      "@lights:Bathroom": "off",
+      "Bathroom Fan": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on all lights in the hallway and bathroom.",
+          "de": "Schalte alle Lichter im Flur und im Bad ein."
+        },
+        "states": {
+          "@lights:Hallway": "on",
+          "@lights:Bathroom": "on"
+        }
+      }
+    ]
+  },
+  "N04": {
+    "title": "Carry a new measurement type into a third room",
+    "steps": [
+      {
+        "text": {
+          "en": "What is the temperature in bedroom 1?",
+          "de": "Wie hoch ist die Temperatur in Schlafzimmer 1?"
+        },
+        "readings": [
+          "Bedroom 1 Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "And the humidity in bedroom 2?",
+          "de": "Und die Luftfeuchtigkeit in Schlafzimmer 2?"
+        },
+        "readings": [
+          "Bedroom 2 Humidity"
+        ]
+      },
+      {
+        "text": {
+          "en": "And in the kitchen?",
+          "de": "Und in der Küche?"
+        },
+        "readings": [
+          "Kitchen Humidity"
+        ]
+      }
+    ]
+  },
+  "N05": {
+    "title": "Follow a mixed request with a new pair of rooms",
+    "initial": {
+      "Garage Workbench Plug": "off",
+      "Office Printer Plug": "on"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Turn on the garage workbench plug and read the office temperature.",
+          "de": "Schalte die Werkbanksteckdose in der Garage ein und lies die Temperatur im Büro ab."
+        },
+        "states": {
+          "Garage Workbench Plug": "on"
+        },
+        "readings": [
+          "Office Temperature"
+        ]
+      },
+      {
+        "text": {
+          "en": "Turn off the office printer plug and read the garage temperature.",
+          "de": "Schalte die Druckersteckdose im Büro aus und lies die Temperatur in der Garage ab."
+        },
+        "states": {
+          "Office Printer Plug": "off"
+        },
+        "readings": [
+          "Garage Temperature"
+        ]
+      }
+    ]
+  },
+  "N06": {
+    "title": "Reverse one of two same-type targets without affecting the other",
+    "initial": {
+      "Bedroom 1 Fan": "off",
+      "Bedroom 2 Fan": "off",
+      "Bathroom Fan": "off"
+    },
+    "steps": [
+      {
+        "text": {
+          "en": "Start the bedroom 1 fan and the bedroom 2 fan.",
+          "de": "Schalte den Ventilator in Schlafzimmer 1 und den Ventilator in Schlafzimmer 2 ein."
+        },
+        "states": {
+          "Bedroom 1 Fan": "on",
+          "Bedroom 2 Fan": "on"
+        }
+      },
+      {
+        "text": {
+          "en": "Stop only the bedroom 1 fan.",
+          "de": "Schalte nur den Ventilator in Schlafzimmer 1 aus."
+        },
+        "states": {
+          "Bedroom 1 Fan": "off",
+          "Bedroom 2 Fan": "on"
+        }
       }
     ]
   }

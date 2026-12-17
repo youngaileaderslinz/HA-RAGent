@@ -246,7 +246,7 @@ class MongoDbBackend(ABaseDbBackend):
                 await conn.close()
 
     @invalidates_cache
-    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[MemoryEmbedding]) -> None:
+    async def async_upsert_objects(self, config_subentry: dict, collection_name: str, id_field: str, object_embeddings: List[DeviceEmbedding | LlmToolEmbedding | MemoryEmbedding]) -> None:
         conn = None
         try:
             if not object_embeddings:

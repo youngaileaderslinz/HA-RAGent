@@ -13,7 +13,6 @@ from custom_components.ha_ragent.src.const import (
     RAGENT_SCHEDULE_ACTION_TOOL_NAME,
     RAGENT_TOOL_NAME_ALIASES,
 )
-from custom_components.ha_ragent.src.models.retrieval.lexical_index import normalize as normalize_lexical_text
 from custom_components.ha_ragent.src.models.retrieval.search_contract import normalized
 from custom_components.ha_ragent.src.models.chat.chat_message import ChatToolCall
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
@@ -79,7 +78,7 @@ class ToolHelper:
         if domain:
             return domain if isinstance(domain, list) else [domain]
 
-        if original_name and "." in original_name:
+        if isinstance(original_name, str) and "." in original_name:
             domain = original_name.split(".", 1)[0]
             return [domain]
 
@@ -340,11 +339,6 @@ class ToolHelper:
         if parsed_result:
             return parsed_result
 
-        if tool_result.get("response_type") == "action_done":
-            normalized_result = dict(tool_result)
-            normalized_result.setdefault("success", True)
-            return normalized_result
-
         return tool_result
 
     def to_home_assistant_tool_call(self, tool_call: ToolInput) -> ToolInput:
@@ -369,10 +363,7 @@ class ToolHelper:
             args.pop("name", None)
             args["entity_id"] = original_name
             return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
-        if "exclude_areas" in properties:
-            if not args.get("name") and original_name:
-                args["name"] = original_name
-        elif friendly_name is not None:
+        if friendly_name is not None:
             args["name"] = friendly_name
         return ToolHelper._copy_tool_input(tool_call, tool_call.tool_name, args)
 
@@ -382,43 +373,21 @@ class ToolHelper:
         return {normalized(item) for item in values if isinstance(item, str) and item.strip()}
 
     @classmethod
-    def _matches_target_constraints(cls, args: dict, candidate: dict) -> bool:
+    def _conflicting_constraints(cls, args: dict, candidate: dict) -> list[str]:
+        conflicts = []
         for field in ("area", "floor", "domain", "device_class"):
             requested = cls._target_values(args.get(field))
             candidates = cls._target_values(candidate.get(field))
             if field in ("area", "floor"):
                 candidates.update(cls._target_values(candidate.get(f"{field}_aliases")))
             if requested and not requested.intersection(candidates):
-                return False
-        return True
-
-    @classmethod
-    def _mentioned_entity_ids(cls, request_text: str, candidates: list[dict[str, object]]) -> list[str]:
-        """Find literal entity IDs, names and aliases mentioned in the request."""
-        query = normalize_lexical_text(request_text)
-        if not query:
-            return []
-        query = f" {query} "
-        matches = set()
-        for candidate in candidates:
-            entity_id = candidate.get("name")
-            if not isinstance(entity_id, str) or not entity_id:
-                continue
-            names = {
-                normalize_lexical_text(value)
-                for field in ("name", "friendly_name", "aliases")
-                for value in cls._target_values(candidate.get(field))
-            }
-            if any(name and f" {name} " in query for name in names):
-                matches.add(entity_id)
-        return sorted(matches)
+                conflicts.append(field)
+        return conflicts
 
     def sanitize_tool_call(
         self,
         tool_call: ToolInput,
         candidates: list[dict[str, object]],
-        *,
-        request_text: str = "",
     ) -> ToolInput:
         """Build execution arguments using the internally indexed tool name."""
         tool = self._tools_by_name.get(tool_call.tool_name)
@@ -426,6 +395,14 @@ class ToolHelper:
         args = self._remove_null_values(dict(tool_call.tool_args))
         properties = (tool.parameters or {}).get("properties", {}) if tool else {}
         targets_entity_id = isinstance(properties, dict) and "entity_id" in properties
+        # A scalar target cannot safely be coerced into a group. Leave array
+        # and union schemas to the tool's own validator.
+        if isinstance(properties, dict):
+            for field in ("name", "entity_id"):
+                schema = properties.get(field)
+                if (isinstance(schema, dict) and schema.get("type") == "string"
+                        and isinstance(args.get(field), list)):
+                    raise ValueError(f"{field} accepts one string. Send a separate call for each target in this round.")
         is_target_aware = metadata and (
             metadata.is_domain_aware or metadata.is_area_aware or metadata.is_device_class_aware
         )
@@ -434,17 +411,7 @@ class ToolHelper:
         requested = args.get("entity_id") or args.get("name")
         if not requested and (targets_entity_id or args.get("friendly_name")):
             requested = args.get("original_name")
-        if not self._target_values(requested):
-            if any(field in properties and args.get(field) for field in ("exclude_areas", "exclude_entities")):
-                return self._copy_tool_input(tool_call, tool_call.tool_name, args)
-            mentioned = self._mentioned_entity_ids(request_text, candidates)
-            if mentioned:
-                raise ValueError(
-                    f"The request mentions specific devices ({', '.join(mentioned)}). "
-                    "Use exact entity IDs for the requested targets, or ask for clarification."
-                )
-            return self._copy_tool_input(tool_call, tool_call.tool_name, args)
-        if not isinstance(requested, str):
+        if not isinstance(requested, str) or not requested.strip():
             return self._copy_tool_input(tool_call, tool_call.tool_name, args)
         requested = normalized(requested)
         exact = [candidate for candidate in candidates if requested in self._target_values(candidate.get("name"))]
@@ -453,7 +420,7 @@ class ToolHelper:
             if requested in self._target_values(candidate.get("friendly_name"))
             or requested in self._target_values(candidate.get("aliases"))
         ]
-        matching = [candidate for candidate in matches if self._matches_target_constraints(args, candidate)]
+        matching = [candidate for candidate in matches if not self._conflicting_constraints(args, candidate)]
         if len(matching) == 1:
             match = matching[0]
             if targets_entity_id:
@@ -462,9 +429,6 @@ class ToolHelper:
                     args.pop("original_name", None)
                     args.pop("friendly_name", None)
                 args["entity_id"] = match["name"]
-            elif "exclude_areas" in properties:
-                args.pop("friendly_name", None)
-                args["name"] = match["name"]
             else:
                 args["name"] = match.get("friendly_name") or match["name"]
             if metadata and metadata.is_domain_aware and "domain" not in args:
@@ -478,7 +442,14 @@ class ToolHelper:
                 if match.get("device_class"):
                     args["device_class"] = match["device_class"]
         elif exact:
-            raise ValueError("The requested entity and target constraints do not match")
+            conflicts = self._conflicting_constraints(args, exact[0])
+            if not conflicts:
+                raise ValueError("The requested entity matched multiple records. Clarify the target.")
+            raise ValueError(
+                f"The exact entity does not match these fields: {', '.join(conflicts)}. "
+                "Check the device record and retry with its exact ID and only supported fields. "
+                "Keep the user's target restrictions."
+            )
         return self.to_home_assistant_tool_call(
             self._copy_tool_input(tool_call, tool_call.tool_name, args),
         )

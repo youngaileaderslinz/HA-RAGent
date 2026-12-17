@@ -12,14 +12,19 @@ from custom_components.ha_ragent.src.models.embedding.tool_metadata import (
     split_canonical_name,
 )
 from custom_components.ha_ragent.src.models.embedding.schema_constraints import root_property_values
+from .index_metadata import IndexMetadata
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 @dataclass
-class LlmTool(SerializableModel, EmbeddableModel):
+class LlmTool(IndexMetadata, SerializableModel, EmbeddableModel):
     name: str
     description: str
     metadata: ToolMetadata = None
     parameters: Dict[str, Any] = None
+
+    @property
+    def index_id(self) -> str:
+        return self.name
 
     @property
     def canonical_name_parts(self) -> tuple[str, ...]:
@@ -200,16 +205,23 @@ class LlmTool(SerializableModel, EmbeddableModel):
                 self.canonical_action,
                 *self.canonical_supported_domains,
                 self.description,
+                *self.search_terms,
                 *self.canonical_schema_parts,
             )
             if value
         )
 
     @property
+    def localized_actions(self) -> tuple[str, ...]:
+        action = self.translation.get("action")
+        return (*([action] if action else []), *self.translation.get("aliases", ()))
+
+    @property
     def canonical_action_document(self) -> str:
         """Return compact language-independent action metadata for lexical retrieval."""
         parts: list[object] = [
             self.canonical_action or " ".join(self.canonical_name_parts),
+            *self.localized_actions,
             *self.canonical_supported_domains,
         ]
         if self.metadata:
@@ -235,6 +247,7 @@ class LlmTool(SerializableModel, EmbeddableModel):
             # value so re-exposure does not preserve stale empty metadata.
             metadata["supported_domains"] = list(self.canonical_supported_domains)
         return {
+            **self.index_fields(),
             "name": self.name,
             "description": self.description,
             "metadata": json.dumps(metadata) if metadata is not None else None,
@@ -247,6 +260,7 @@ class LlmTool(SerializableModel, EmbeddableModel):
         metadata = json.loads(data["metadata"]) if data.get("metadata") else None
         parameters = json.loads(data["parameters"]) if data.get("parameters") else None
         return cls(
+            **cls.read_index_fields(data),
             name=data.get("name", ""),
             description=data.get("description", ""),
             metadata=ToolMetadata.from_dict(metadata) if metadata else None,
@@ -274,7 +288,7 @@ class LlmTool(SerializableModel, EmbeddableModel):
             *self._bounded_schema_parts(self.parameters or {}, embedding=True),
         ) if value)
 
-        return " ".join(parts)
+        return " ".join([*parts, *self.search_terms])
 
     def to_tool_dict(self) -> Dict[str, Any]:
         """Return a dictionary representation of the tool suitable for use in an LLM context."""

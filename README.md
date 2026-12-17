@@ -120,7 +120,7 @@ Settings use the same sections when adding or reconfiguring an agent. Existing a
 | --- | --- |
 | LLM Home Assistant API | **Assist** enables Home Assistant tools. **No Control** disables all tool calls but keeps retrieved context available. |
 | Allow Follow-up Questions | Keeps the conversation open when a reply ends with `?` or `？`. |
-| Maximum Tool Call Iterations | Maximum model rounds per request. One round can contain multiple tool calls. |
+| Maximum Tool Call Iterations | Defaults to 6 rounds per request. Each round can contain multiple tool calls. After the last round, the model can answer once more with tools disabled. |
 
 ##### Prompts
 
@@ -149,7 +149,7 @@ Settings use the same sections when adding or reconfiguring an agent. Existing a
 | Minimum / Maximum Devices to Expose | Device candidates per retrieval. Defaults: `2` / `4`. |
 | Minimum / Maximum Searched Tools to Expose | Optional tool candidates per search. Defaults: `2` / `4`. |
 
-Device and tool retrieval use the selected method.
+Device, tool and memory retrieval use the selected method.
 
 Minimum counts apply when enough candidates are available. Maximums cap each retrieval. Explicit tool searches can add tools during a request. Semantic search and configured web search do not count toward tool limits.
 
@@ -169,7 +169,7 @@ Both history limits apply when set. With `10` interactions and `60` minutes, his
 | Minimum / Maximum Long-Term Memories | Recalled facts per request. Defaults: `0` / `4`. Maximum `0` disables recall without deleting facts. |
 | Maximum Memory Entries | Stored facts per agent. Defaults to `100`. Removes least-recalled facts first, then oldest on ties. |
 
-Memory recall always uses vector search. Storage limits take effect on the next write. At capacity, a new fact can be removed immediately even when the remember tool reports success.
+Lexical recall matches the text of saved facts without embedding the request. Automatic recall combines text and vector scores. Storage limits take effect on the next write. At capacity, a new fact can be removed immediately even when the remember tool reports success.
 
 ### Prompts
 

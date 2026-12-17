@@ -85,7 +85,10 @@ def test_camel_case_tool_name_does_not_define_action_semantics() -> None:
 
     assert tool.canonical_name_parts == ("hass", "turn", "off")
     assert tool.canonical_action == ""
-    assert "action:" not in tool.to_embedding_text()
+    embedding = tool.to_embedding_text()
+    assert "hass turn off" in embedding
+    assert "action:" not in embedding
+    assert "family:" not in embedding
 
 
 def test_action_ranking_prefers_match_without_erasing_alternatives() -> None:
@@ -244,6 +247,10 @@ def test_action_aliases_do_not_add_false_switch_domain() -> None:
 
 
 @pytest.mark.parametrize("query", [
+    "turn on the kitchen light and turn off the bathroom fan",
+    "is the kitchen light on",
+    "kitchen light on",
+    "Küchenlicht einschalten und Ventilator ausschalten",
     "do it again", "turn it on there", "same room", "in the bathroom",
     "dort auch", "schalte sie aus", "all except the kitchen lamp",
     "turn on bedroom light", "打开它",
@@ -826,14 +833,6 @@ def test_successful_target_group_is_preserved_for_weak_followup() -> None:
     assert result == [previous]
 
 
-def test_canonical_tool_name_parts_are_embedded_without_name_inferred_metadata() -> None:
-    tool = LlmTool(name="HassTurnOn", description="Control a target")
-
-    assert tool.canonical_name_parts == ("hass", "turn", "on")
-    assert "hass turn on" in tool.to_embedding_text()
-    assert "family:" not in tool.to_embedding_text()
-
-
 def test_supported_tool_domains_are_indexed() -> None:
     tool = LlmTool(
         name="HassTurnOn",
@@ -843,16 +842,6 @@ def test_supported_tool_domains_are_indexed() -> None:
 
     assert tool.canonical_supported_domains == ("light", "switch")
     assert "Home Assistant domains light, switch" in tool.to_embedding_text()
-
-
-def test_compound_and_informational_requests_are_preserved():
-    for query in (
-        "turn on the kitchen light and turn off the bathroom fan",
-        "is the kitchen light on",
-        "kitchen light on",
-        "Küchenlicht einschalten und Ventilator ausschalten",
-    ):
-        assert ToolRanker.build_tool_search_query(query, "", []) == query
 
 
 def test_unknown_tool_schema_is_searchable_and_remains_live() -> None:

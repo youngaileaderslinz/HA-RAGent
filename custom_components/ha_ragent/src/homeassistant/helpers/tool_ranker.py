@@ -11,11 +11,13 @@ from custom_components.ha_ragent.src.const import (
     TOOL_CONFIDENCE_NEAR_TIE_MARGIN,
     TOOL_SEMANTIC_WINNER_MIN_GAP,
     TOOL_SEMANTIC_WINNER_MIN_SCORE,
+    TRACE,
 )
 from custom_components.ha_ragent.src.homeassistant.helpers.device_ranker import DeviceRanker
 from custom_components.ha_ragent.src.homeassistant.helpers.retrieval_confidence import RetrievalConfidence
 from custom_components.ha_ragent.src.homeassistant.helpers.source_ranker import SourceRanker
 from custom_components.ha_ragent.src.logging.base_logger import BaseLogger
+from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.embedding.schema_constraints import root_property_values
 from custom_components.ha_ragent.src.models.embedding.tool import LlmTool
 from custom_components.ha_ragent.src.models.retrieval.confidence_assessment import ConfidenceAssessment
@@ -28,6 +30,50 @@ _logger = BaseLogger(__name__)
 
 
 class ToolRanker:
+    @staticmethod
+    def complementary_tool(
+        previous: LlmTool, candidates: Iterable[LlmTool], targets: list[Device],
+    ) -> LlmTool | None:
+        """Offer a related action for confirmed targets without inferring its effect."""
+        states = set(previous.metadata.expected_states or ()) if previous.metadata else set()
+        if not previous.canonical_action:
+            return None
+        family = previous.split_canonical_name(previous.canonical_action)[:-1]
+        fields = (previous.parameters or {}).get("properties") or {}
+        peers = {}
+        if not states and not (family and fields):
+            return None
+        domains = {domain for device in targets for domain in device.domain or ()}
+        if not domains:
+            return None
+        previous_domains = set(previous.canonical_supported_domains)
+        if previous_domains and not domains <= previous_domains:
+            return None
+        for tool in candidates:
+            if not tool.metadata or not tool.metadata.is_domain_aware:
+                continue
+            if not tool.canonical_action or tool.canonical_action == previous.canonical_action:
+                continue
+            other_states = tool.metadata.expected_states
+            supported = set(tool.canonical_supported_domains)
+            if supported and not domains <= supported:
+                continue
+            if not states:
+                # Missing state metadata gives no direction. Offer a unique
+                # sibling with the same target schema, never an arbitrary one.
+                if (supported == previous_domains
+                        and tool.split_canonical_name(tool.canonical_action)[:-1] == family
+                        and (tool.parameters or {}).get("properties") == fields):
+                    peers[tool.name] = tool
+                continue
+            if not other_states or not states.isdisjoint(other_states):
+                continue
+            if supported == previous_domains or all(
+                tool.canonical_action in (device.services or ()) for device in targets
+            ):
+                return tool
+        return next(iter(peers.values())) if len(peers) == 1 else None
+
     @staticmethod
     def build_tool_search_query(
         trusted_query: str,
@@ -224,6 +270,7 @@ class ToolRanker:
         broad_documents = tuple(
             tuple(str(part) for part in (
                 getattr(tool, "description", ""),
+                *(getattr(tool, "search_terms", ()) or ()),
                 *(getattr(tool, "canonical_schema_parts", ()) or ()),
             ) if part) or (str(getattr(tool, "name", "")),)
             for tool in tools
@@ -231,6 +278,31 @@ class ToolRanker:
         action_scores = dict(zip(names, lexical_index(action_documents).scores(query)))
         broad_scores = dict(zip(names, lexical_index(broad_documents).scores(query)))
         return action_scores, broad_scores
+
+    @staticmethod
+    def localized_match(query: str, tool: Any) -> int:
+        """Prefer a complete separated phrase over an overlapping prefix."""
+        phrases = getattr(tool, "localized_actions", ())
+        if not phrases:
+            return 0
+        words = SourceRanker.normalize(query).split()
+        strength = 0
+        for phrase in phrases:
+            tokens = SourceRanker.normalize(phrase).split()
+            if not tokens:
+                continue
+            for index, word in enumerate(words):
+                if word != tokens[0]:
+                    continue
+                # Allow up to eight words of object and location between verbs.
+                rest = iter(words[index + 1:index + len(tokens) + 8])
+                if all(token in rest for token in tokens[1:]):
+                    # A particle can also be an article, as in "schalte ein
+                    # Licht aus". Prefer the phrase ending at the last word.
+                    if len(tokens) > 1 and tokens[-1] == words[-1]:
+                        return 2
+                    strength = 1
+        return strength
 
     @staticmethod
     def preserve_semantic_winner(
@@ -269,14 +341,18 @@ class ToolRanker:
         if limit <= 0:
             return []
         if retrieval_method != RETRIEVAL_METHOD_AUTOMATIC:
-            return SourceRanker.rank(
+            lexical_tools = list(lexical_tools)
+            ranked = SourceRanker.rank(
                 vector_results, lexical_tools, query,
                 lambda tool: str(getattr(tool, "name", "")),
                 lambda tool: getattr(tool, "canonical_search_parts", ()) or (
                     getattr(tool, "name", ""), getattr(tool, "description", ""),
                 ),
-                limit, retrieval_method, ranking_evidence,
+                max(limit, len(lexical_tools)), retrieval_method, ranking_evidence,
             )
+            if retrieval_method == RETRIEVAL_METHOD_LEXICAL:
+                ranked.sort(key=lambda tool: ToolRanker.localized_match(query, tool), reverse=True)
+            return ranked[:limit]
         devices = list(devices)
         vector_results = list(vector_results)
         lexical_tools = list(lexical_tools)
@@ -305,14 +381,10 @@ class ToolRanker:
             name: score if score >= lexical_minimum else 0.0
             for name, score in corpus_scores.items()
         }
-        lexical_ranking = SourceRanker.rank_positive_scores(corpus_scores, 0.01)
         compatibility_scores = {
             name: ToolRanker.tool_capability_compatibility(tool, requested_capability)
             for name, tool in candidate_by_name.items()
         }
-        compatibility_ranking = SourceRanker.rank_only_if_separated(
-            {name: score for name, score in compatibility_scores.items() if score > 0}, 0.0,
-        )
         device_scores = {
             name: ToolRanker.tool_device_compatibility(tool, devices)
             for name, tool in candidate_by_name.items()
@@ -342,17 +414,12 @@ class ToolRanker:
                 adjustment = 0.2 / (60 + len(candidate_by_name))
                 for name, score in device_scores.items():
                     fused[name] = fused.get(name, 0.0) + adjustment * score / maximum_device_score
-        scored: list[tuple[float, int, str, T]] = []
-        signals_by_name: dict[str, dict[str, float]] = {}
+        # A literal translated action outranks a contradictory semantic hit.
         for name, tool in candidate_by_name.items():
-            signals_by_name[name] = {
-                "semantic_rank": float(semantic_ranks.get(name, 0)),
-                "action_tfidf": action_scores[name],
-                "description_schema_tfidf": description_scores[name],
-                "capability": compatibility_scores[name],
-                "device_compatibility": device_scores[name],
-                "rrf": fused.get(name, 0.0),
-            }
+            if strength := ToolRanker.localized_match(query, tool):
+                fused[name] = fused.get(name, 0.0) + strength / 61
+        scored: list[tuple[float, int, str, T]] = []
+        for name, tool in candidate_by_name.items():
             scored.append(
                 (
                     fused.get(name, 0.0),
@@ -396,19 +463,34 @@ class ToolRanker:
         if len(selected) < limit:
             selected.extend(duplicates[:limit - len(selected)])
         result = [tool for _, _, _, tool in selected]
-        _logger.log_payload("retrieval.tool_ranking", query=query, limit=limit,
-            requested_capability=requested_capability, devices=devices,
-            vector_results=vector_results, lexical_tools=lexical_tools,
-            candidates=candidate_by_name, semantic_ranks=semantic_ranks,
-            semantic_scores=semantic_scores, action_scores=action_scores,
-            description_scores=description_scores, corpus_scores=corpus_scores,
-            lexical_ranking=lexical_ranking, compatibility_ranking=compatibility_ranking,
-            device_ranking=device_ranking, signals=signals_by_name, fused_scores=fused,
-            device_reliability=device_reliability,
-            scored=[{"score": score, "semantic_rank": rank, "name": name}
-                    for score, rank, name, _ in scored],
-            selected=result,
-        )
+        if _logger.is_enabled_for(TRACE):
+            signals_by_name = {
+                name: {
+                    "semantic_rank": float(semantic_ranks.get(name, 0)),
+                    "action_tfidf": action_scores[name],
+                    "description_schema_tfidf": description_scores[name],
+                    "capability": compatibility_scores[name],
+                    "device_compatibility": device_scores[name],
+                    "rrf": fused.get(name, 0.0),
+                }
+                for name in candidate_by_name
+            }
+            _logger.log_payload("retrieval.tool_ranking", query=query, limit=limit,
+                requested_capability=requested_capability, devices=devices,
+                vector_results=vector_results, lexical_tools=lexical_tools,
+                candidates=candidate_by_name, semantic_ranks=semantic_ranks,
+                semantic_scores=semantic_scores, action_scores=action_scores,
+                description_scores=description_scores, corpus_scores=corpus_scores,
+                lexical_ranking=SourceRanker.rank_positive_scores(corpus_scores, 0.01),
+                compatibility_ranking=SourceRanker.rank_only_if_separated(
+                    {name: score for name, score in compatibility_scores.items() if score > 0}, 0.0,
+                ),
+                device_ranking=device_ranking, signals=signals_by_name, fused_scores=fused,
+                device_reliability=device_reliability,
+                scored=[{"score": score, "semantic_rank": rank, "name": name}
+                        for score, rank, name, _ in scored],
+                selected=result,
+            )
         return result
 
     @staticmethod
