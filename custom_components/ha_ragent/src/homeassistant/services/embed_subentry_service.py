@@ -44,8 +44,8 @@ async def _handle_embed_subentry(hass: HomeAssistant, call: ServiceCall) -> None
         tool_extractor = ToolExtractor(hass, parent)
         device_extractor = DeviceExtractor(hass, parent)
         await asyncio.gather(
-            tool_extractor.async_embed_exposed_tools(entry.config_subentry_id),
-            device_extractor.async_embed_exposed_devices(entry.config_subentry_id),
+            tool_extractor.async_embed_exposed_tools(entry.config_subentry_id, force=True),
+            device_extractor.async_embed_exposed_devices(entry.config_subentry_id, force=True),
         )
 
 def register_embed_subentry_service(hass: HomeAssistant) -> None:

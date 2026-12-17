@@ -183,7 +183,7 @@
                                 "rag_max_tools_to_extract": "Maximale Anzahl bereitzustellender Such-Tools"
                             },
                             "data_description": {
-                                "rag_allow_auto_embedding": "Bindet exponierte Geräte und Tools für diesen KI-RAGent automatisch beim Start und nach Konfigurationsänderungen ein.",
+                                "rag_allow_auto_embedding": "Aktualisiert Geräte- und Werkzeugindizes beim Start, beim Neuladen und bei Änderungen der Assist-Freigaben. Für andere Sprachen als Englisch kann das konfigurierte Chatmodell die Metadaten freigegebener Geräte und Werkzeuge übersetzen.",
                                 "rag_retrieval_method": "Legt fest, wie Geräte, Tools und gespeicherte Erinnerungen gefunden werden.",
                                 "rag_excluded_tools": "Tool-Namen vom Embedding ausschließen. Exakte Tool-Namen eingeben (Groß/Kleinschreibung wird beachtet).",
                                 "rag_min_devices_to_extract": "Mindestanzahl der Gerätekandidaten, die bereitgestellt werden, sofern genügend Kandidaten vorhanden sind.",
@@ -369,7 +369,7 @@
         },
         "embed_subentry": {
             "name": "Subeintrag einbetten",
-            "description": "Bindet Geräte und Tools für eine bestimmte Integrationsinstanz ein.",
+            "description": "Erstellt alle Geräte- und Werkzeug-Embeddings sowie Übersetzungen für die ausgewählten Agenten neu.",
             "fields": {
                 "entry_id": {
                     "name": "Integrationseintrag",

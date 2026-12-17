@@ -270,6 +270,7 @@ class ToolRanker:
         broad_documents = tuple(
             tuple(str(part) for part in (
                 getattr(tool, "description", ""),
+                *(getattr(tool, "search_terms", ()) or ()),
                 *(getattr(tool, "canonical_schema_parts", ()) or ()),
             ) if part) or (str(getattr(tool, "name", "")),)
             for tool in tools
@@ -277,6 +278,31 @@ class ToolRanker:
         action_scores = dict(zip(names, lexical_index(action_documents).scores(query)))
         broad_scores = dict(zip(names, lexical_index(broad_documents).scores(query)))
         return action_scores, broad_scores
+
+    @staticmethod
+    def localized_match(query: str, tool: Any) -> int:
+        """Prefer a complete separated phrase over an overlapping prefix."""
+        phrases = getattr(tool, "localized_actions", ())
+        if not phrases:
+            return 0
+        words = SourceRanker.normalize(query).split()
+        strength = 0
+        for phrase in phrases:
+            tokens = SourceRanker.normalize(phrase).split()
+            if not tokens:
+                continue
+            for index, word in enumerate(words):
+                if word != tokens[0]:
+                    continue
+                # Allow up to eight words of object and location between verbs.
+                rest = iter(words[index + 1:index + len(tokens) + 8])
+                if all(token in rest for token in tokens[1:]):
+                    # A particle can also be an article, as in "schalte ein
+                    # Licht aus". Prefer the phrase ending at the last word.
+                    if len(tokens) > 1 and tokens[-1] == words[-1]:
+                        return 2
+                    strength = 1
+        return strength
 
     @staticmethod
     def preserve_semantic_winner(
@@ -315,14 +341,18 @@ class ToolRanker:
         if limit <= 0:
             return []
         if retrieval_method != RETRIEVAL_METHOD_AUTOMATIC:
-            return SourceRanker.rank(
+            lexical_tools = list(lexical_tools)
+            ranked = SourceRanker.rank(
                 vector_results, lexical_tools, query,
                 lambda tool: str(getattr(tool, "name", "")),
                 lambda tool: getattr(tool, "canonical_search_parts", ()) or (
                     getattr(tool, "name", ""), getattr(tool, "description", ""),
                 ),
-                limit, retrieval_method, ranking_evidence,
+                max(limit, len(lexical_tools)), retrieval_method, ranking_evidence,
             )
+            if retrieval_method == RETRIEVAL_METHOD_LEXICAL:
+                ranked.sort(key=lambda tool: ToolRanker.localized_match(query, tool), reverse=True)
+            return ranked[:limit]
         devices = list(devices)
         vector_results = list(vector_results)
         lexical_tools = list(lexical_tools)
@@ -384,6 +414,10 @@ class ToolRanker:
                 adjustment = 0.2 / (60 + len(candidate_by_name))
                 for name, score in device_scores.items():
                     fused[name] = fused.get(name, 0.0) + adjustment * score / maximum_device_score
+        # A literal translated action outranks a contradictory semantic hit.
+        for name, tool in candidate_by_name.items():
+            if strength := ToolRanker.localized_match(query, tool):
+                fused[name] = fused.get(name, 0.0) + strength / 61
         scored: list[tuple[float, int, str, T]] = []
         for name, tool in candidate_by_name.items():
             scored.append(

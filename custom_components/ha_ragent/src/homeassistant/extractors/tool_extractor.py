@@ -37,6 +37,9 @@ from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RA
 from custom_components.ha_ragent.src.utils import get_setting_value
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
+from ...models.embedding.tool_embedding import LlmToolEmbedding
+from .indexing import refresh
+
 _logger = BaseLogger(__name__)
 
 class ToolExtractor:
@@ -404,10 +407,10 @@ class ToolExtractor:
 
         except HomeAssistantError as err:
             _logger.log_string(logging.WARNING, f"Error getting LLM API for tool extraction: {err}")
-            return []
+            raise
         except Exception as err:
             _logger.log_string(logging.ERROR, f"Error extracting tools from LLM API: {err}")
-            return []
+            raise
         finally:
             self._remove_fake_timer_device()
 
@@ -418,47 +421,5 @@ class ToolExtractor:
         tools = await self._async_get_embeddable_tools(subentry)
         return [tool.name for tool in tools or []]
 
-    async def async_embed_exposed_tools(self, subentry_id: str) -> None:
-        total_embedded_tools = 0
-        try:
-            _logger.log_string(logging.DEBUG, "Device embedding function starting, checking for subentries")
-            if not hasattr(self._entry, "subentries") or not self._entry.subentries:
-                _logger.log_string(logging.DEBUG, "No subentries found in config entry. Cannot embed tools.")
-                return
-
-            subentry = self._entry.subentries.get(subentry_id)
-            if not subentry:
-                _logger.log_string(logging.DEBUG, "No matching subentries found for tool embedding.")
-                return
-            try:
-                exposed_tools = await self._async_get_embeddable_tools(subentry)
-                _logger.log_string(logging.DEBUG, f"Tool embedding starting: {len(exposed_tools)} exposed to conversation. ({[tool.name for tool in exposed_tools]})")
-                if not exposed_tools:
-                    collection_name = f"tools_{subentry_id}"
-                    await self._entry.vector_db_backend.async_cleanup_collection(dict(subentry.data), collection_name)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, [])
-                    _logger.log_string(logging.INFO, f"Cleared tool embeddings for empty subentry {subentry_id}")
-                    return
-
-                collection_name = f"tools_{subentry_id}"
-                tool_embeddings = await self._entry.embedder_backend.async_embed_object(
-                    dict(subentry.data), exposed_tools,
-                    getattr(self._entry, "translations", None),
-                )
-
-                if tool_embeddings:
-                    _logger.log_string(logging.DEBUG, f"Saving {len(tool_embeddings)} tool embeddings to collection {collection_name}.")
-                    await self._entry.vector_db_backend.async_replace_collection(dict(subentry.data), collection_name, tool_embeddings)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, exposed_tools)
-                    total_embedded_tools += len(tool_embeddings)
-                else:
-                    _logger.log_string(logging.WARNING, f"No tools to embed for subentry {subentry_id}")
-            except Exception as err:
-                _logger.log_string(logging.ERROR, f"Error in background embedding job for subentry {subentry_id}: {err}")
-        except Exception as err:
-            _logger.log_string(logging.ERROR, f"Error in tool embedding job: {err}")
-        finally:
-            if _logger.is_enabled_for(logging.DEBUG):
-                _logger.log_string(logging.DEBUG, f"Tool embedding function finished with {total_embedded_tools} embedded tools.")
-            else:
-                _logger.log_string(logging.INFO, f"Finished embedding {total_embedded_tools} tools.")
+    async def async_embed_exposed_tools(self, subentry_id: str, *, force: bool = False) -> None:
+        await refresh(self._entry, subentry_id, LlmToolEmbedding, self._async_get_embeddable_tools, force)

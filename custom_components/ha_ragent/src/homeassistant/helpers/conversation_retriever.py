@@ -11,6 +11,7 @@ from custom_components.ha_ragent.src.const import (
     CONF_EXCLUDED_TOOLS,
     CONF_RETRIEVAL_METHOD,
     RETRIEVAL_METHOD_AUTOMATIC,
+    RETRIEVAL_METHOD_LEXICAL,
     RAGENT_PREFIXED_REQUIRED_TOOL_NAMES,
     TOOL_SELECTION_ABSOLUTE_FLOOR,
     TOOL_SELECTION_GAP_THRESHOLD,
@@ -142,7 +143,8 @@ class ConversationRetriever:
         evidence: dict[str, dict[str, float]] = {}
         ranked = await asyncio.to_thread(
             SourceRanker.rank_scored_candidates, scored, lexical, query,
-            lambda device: device.id, DeviceRanker.text_parts, candidate_limit,
+            lambda device: device.id, DeviceRanker.text_parts,
+            len(lexical) if retrieval_method == RETRIEVAL_METHOD_LEXICAL else candidate_limit,
             metadata_score=lambda device: identity(device) + 0.5 * location(device),
             continuity_score=continuity_score,
             preserve_score=preserve_score,
@@ -150,6 +152,8 @@ class ConversationRetriever:
             retrieval_method=retrieval_method,
         )
         if retrieval_method != RETRIEVAL_METHOD_AUTOMATIC:
+            if retrieval_method == RETRIEVAL_METHOD_LEXICAL:
+                DeviceRanker.prefer_registered(query, ranked)
             return ranked[:limit]
         group = DeviceRanker.group_matches(query, catalog, query_areas)
         if group:
@@ -231,9 +235,12 @@ class ConversationRetriever:
         devices = await asyncio.to_thread(
             SourceRanker.rank_scored_candidates,
             scored_devices, all_devices, query, lambda device: device.id, DeviceRanker.text_parts,
-            candidate_limit, metadata_score=identity_score, trim_confident=False,
+            len(all_devices) if retrieval_method == RETRIEVAL_METHOD_LEXICAL else candidate_limit,
+            metadata_score=identity_score, trim_confident=False,
             ranking_evidence=evidence, retrieval_method=retrieval_method,
         )
+        if retrieval_method == RETRIEVAL_METHOD_LEXICAL:
+            DeviceRanker.prefer_registered(query, devices)
         confidence = DeviceRanker.device_search_confidence(
             devices, scored_devices, query=query, key=lambda device: device.id,
             text_parts=DeviceRanker.text_parts, structured_scores={"identity_metadata": identity_score},
@@ -282,7 +289,8 @@ class ConversationRetriever:
             if preferred:
                 selected = [*preferred.values(), *(tool for tool in tools if tool.name not in preferred)][:maximum]
             else:
-                selected = ToolRanker.preserve_semantic_winner(selected, scored_tools, maximum, set())
+                protected = {tool.name for tool in selected if ToolRanker.localized_match(query, tool)}
+                selected = ToolRanker.preserve_semantic_winner(selected, scored_tools, maximum, protected)
         return selected, scored_tools, ranking_evidence
 
     @staticmethod
@@ -423,8 +431,10 @@ class ConversationRetriever:
         explicit_actions: dict[str, LlmTool] = {}
         for tool in ranked:
             action = tool.canonical_action
-            if action and SourceRanker.match_scores(query, [action])[0] >= 0.9:
-                explicit_actions.setdefault(action, tool)
+            if ToolRanker.localized_match(query, tool) or (
+                action and SourceRanker.match_scores(query, [action])[0] >= 0.9
+            ):
+                explicit_actions.setdefault(action or tool.name, tool)
         exact = self._exact_tool(query, lexical, scored)
         preferred = [exact] if exact is not None else []
         preferred.extend(tool for tool in explicit_actions.values() if exact is None or tool.name != exact.name)

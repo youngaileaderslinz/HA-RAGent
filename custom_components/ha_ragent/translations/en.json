@@ -183,7 +183,7 @@
                                 "rag_max_tools_to_extract": "Maximum Searched Tools to Expose"
                             },
                             "data_description": {
-                                "rag_allow_auto_embedding": "Automatically embed exposed devices and tools for this AI RAGent during startup and after configuration changes.",
+                                "rag_allow_auto_embedding": "Update device and tool indexes on startup, reload and Assist exposure changes. For non-English languages the configured chat model may translate exposed device and tool metadata.",
                                 "rag_retrieval_method": "Choose how devices, tools and saved memories are retrieved.",
                                 "rag_excluded_tools": "Tool names to exclude from embedding. Enter exact tool names (values are case-sensitive).",
                                 "rag_min_devices_to_extract": "Minimum number of device candidates to expose when enough candidates are available.",
@@ -369,7 +369,7 @@
         },
         "embed_subentry": {
             "name": "Embed Subentry",
-            "description": "Embeds devices and tools for a specific integration instance.",
+            "description": "Rebuilds all device and tool embeddings and translations for the selected agents.",
             "fields": {
                 "entry_id": {
                 "name": "Integration Entry",

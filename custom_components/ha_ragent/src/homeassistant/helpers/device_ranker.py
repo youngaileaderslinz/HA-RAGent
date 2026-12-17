@@ -32,6 +32,43 @@ class DeviceRanker:
     """Device identity, location, confidence, and candidate selection."""
 
     @staticmethod
+    def translated_names(device: Any) -> tuple[str, ...]:
+        data = SourceRanker.candidate_value(device, "translation", {}) or {}
+        return tuple(filter(None, (data.get("name"), *data.get("aliases", ()))))
+
+    @staticmethod
+    def location_aliases(device: Any, field: str) -> tuple[str, ...]:
+        aliases = SourceRanker.candidate_value(device, field + "_aliases", ()) or ()
+        translated = (SourceRanker.candidate_value(device, "translation", {}) or {}).get(field)
+        return (*aliases, translated) if translated else tuple(aliases)
+
+    @staticmethod
+    def prefer_registered(query: str, ranked: list[Any]) -> None:
+        """Break lexical collisions in favor of a user-configured name."""
+        if not any(getattr(device, "translation", None) for device in ranked):
+            return
+        text = f" {SourceRanker.normalize(query)} "
+
+        def literal(value):
+            name = SourceRanker.normalize(value or "")
+            return name and f" {name} " in text
+
+        collisions = {
+            SourceRanker.normalize(name) for device in ranked
+            for name in DeviceRanker.translated_names(device) if literal(name)
+        }
+
+        def priority(device):
+            if literal(device.id):
+                return 0
+            registered = (device.friendly_name, *(device.aliases or ()))
+            if any(SourceRanker.normalize(name) in collisions for name in registered if name):
+                return 1
+            return 2
+
+        ranked.sort(key=priority)
+
+    @staticmethod
     def matches_exact_name(query: str, device: Any) -> bool:
         """Match one complete query to an entity ID, friendly name or alias."""
         aliases = device.aliases or ()
@@ -51,7 +88,7 @@ class DeviceRanker:
             device.id, device.friendly_name, *(device.aliases or []),
             device.area_name, device.floor_name, *(device.area_aliases or []),
             *(device.floor_aliases or []), *(device.domain or []),
-            device.device_class, *(device.device_labels or []),
+            device.device_class, *(device.device_labels or []), *getattr(device, "search_terms", ()),
         )
 
     @staticmethod
@@ -67,8 +104,8 @@ class DeviceRanker:
                 continue
             area = device.area_name.casefold()
             shorthand = SourceRanker.short_area_name(device.area_name, device.floor_name)
-            floors = {SourceRanker.normalize(name) for name in (device.floor_name, *(device.floor_aliases or ())) if name}
-            names = (device.area_name, *(device.area_aliases or ()))
+            floors = {SourceRanker.normalize(name) for name in (device.floor_name, *DeviceRanker.location_aliases(device, "floor")) if name}
+            names = (device.area_name, *DeviceRanker.location_aliases(device, "area"))
             for name in names:
                 normalized = SourceRanker.normalize(name)
                 if normalized and f" {normalized} " in query_text:
@@ -100,13 +137,13 @@ class DeviceRanker:
             aliases = (aliases,)
         locations = (
             value("area_name", "") or value("area", ""), value("floor_name", "") or value("floor", ""),
-            *(value("area_aliases", ()) or ()), *(value("floor_aliases", ()) or ()),
+            *DeviceRanker.location_aliases(device, "area"), *DeviceRanker.location_aliases(device, "floor"),
         )
         result = set()
         domains = value("domain", ()) or ()
         if isinstance(domains, str):
             domains = (domains,)
-        for name in names if names is not None else (value("friendly_name", ""), *aliases):
+        for name in names if names is not None else (value("friendly_name", ""), *aliases, *DeviceRanker.translated_names(device)):
             text = f" {SourceRanker.normalize(name or '')} "
             for location in sorted((SourceRanker.normalize(value) for value in locations if value), key=len, reverse=True):
                 text = text.replace(f" {location} ", " ")
@@ -152,7 +189,7 @@ class DeviceRanker:
             return []
         query_text = f" {SourceRanker.normalize(query)} "
         locations = {value for device in catalog.values() for value in (
-            device.area_name, device.floor_name, *(device.area_aliases or ()), *(device.floor_aliases or ()),
+            device.area_name, device.floor_name, *DeviceRanker.location_aliases(device, "area"), *DeviceRanker.location_aliases(device, "floor"),
         ) if value}
         for location in sorted((SourceRanker.normalize(value) for value in locations), key=len, reverse=True):
             query_text = query_text.replace(f" {location} ", " ")
@@ -312,7 +349,7 @@ class DeviceRanker:
             area = (device.area_name or "").casefold()
             if area not in areas:
                 continue
-            for name in (device.area_name, *(device.area_aliases or ())):
+            for name in (device.area_name, *DeviceRanker.location_aliases(device, "area")):
                 for start in occurrences(SourceRanker.normalize(name)):
                     room_positions[start] = area
             for action in DeviceRanker.service_names(device):
@@ -558,7 +595,7 @@ class DeviceRanker:
             if not area.rpartition(" ")[2].isdecimal():
                 continue
             types_by_area.setdefault(area, set()).update(DeviceRanker.locationless_names(device))
-            aliases = SourceRanker.candidate_value(device, "area_aliases", ()) or ()
+            aliases = DeviceRanker.location_aliases(device, "area")
             labels.setdefault(area, {area}).update(aliases)
 
         siblings = set()
@@ -975,7 +1012,7 @@ class DeviceRanker:
                 continue
             locations = (
                 SourceRanker.candidate_value(device, "area_name", "") or SourceRanker.candidate_value(device, "area", ""),
-                *(SourceRanker.candidate_value(device, "area_aliases", ()) or ()),
+                *DeviceRanker.location_aliases(device, "area"),
             )
             alias_text = f" {SourceRanker.normalize(alias)} "
             if any(location and f" {SourceRanker.normalize(location)} " in alias_text for location in locations):
@@ -984,6 +1021,8 @@ class DeviceRanker:
                 return 2.0, True
         if any(literal(alias) and DeviceRanker.locationless_names(device, (alias,)) for alias in aliases):
             return 1.0, False
+        if any(literal(alias) for alias in DeviceRanker.translated_names(device)):
+            return 0.95, False
         # Area/floor names already have a separate ranking signal. Counting
         # them again favored a short 'Bedroom 1 Fan' over a requested sensor.
         names = DeviceRanker.locationless_names(device)

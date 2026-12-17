@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from custom_components.ha_ragent.src.const import DEVICE_ATTRIBUTES_MAX_JSON_LENGTH, DEVICE_ATTRIBUTES_TO_EXCLUDE
 from custom_components.ha_ragent.src.models.base.serializeable_model import SerializableModel
 from custom_components.ha_ragent.src.models.base.embeddable_model import EmbeddableModel
+from .index_metadata import IndexMetadata
 from custom_components.ha_ragent.src.translation import RAGentTranslations
 
 @dataclass
-class Device(SerializableModel, EmbeddableModel):
+class Device(IndexMetadata, SerializableModel, EmbeddableModel):
     id: str
     friendly_name: str
     area_name: str
@@ -25,6 +26,10 @@ class Device(SerializableModel, EmbeddableModel):
     attributes: Dict[str, Any] = None
     area_aliases: List[str] = None
     floor_aliases: List[str] = None
+
+    @property
+    def index_id(self) -> str:
+        return self.id
 
     def _prompt_data(self) -> dict[str, Any]:
         """Keep current device facts without duplicate attributes."""
@@ -54,6 +59,7 @@ class Device(SerializableModel, EmbeddableModel):
     def to_dict(self) -> dict[str, Any]:
         """Return a dictionary representation of the device."""
         return {
+            **self.index_fields(),
             "device_id": self.id,
             "friendly_name": self.friendly_name,
             "area_name": self.area_name,
@@ -72,6 +78,7 @@ class Device(SerializableModel, EmbeddableModel):
     def from_dict(cls, data: dict[str, Any]) -> 'Device':
         """Create a Device instance from a dictionary."""
         return cls(
+            **cls.read_index_fields(data),
             id=data.get("device_id", ""),
             friendly_name=data.get("friendly_name", ""),
             area_name=data.get("area_name", ""),
@@ -106,7 +113,7 @@ class Device(SerializableModel, EmbeddableModel):
         self.append_if_exists(parts, translations.embedding("device_labels", value="{}"), self.device_labels)
         self.append_if_exists(parts, translations.embedding("device_unit", value="{}"), self.unit_of_measurement)
 
-        return " ".join(parts)
+        return " ".join([*parts, *self.search_terms])
 
     @staticmethod
     def clean_attributes(domain: List[str] | None, attributes: dict[str, Any]) -> dict[str, Any]:

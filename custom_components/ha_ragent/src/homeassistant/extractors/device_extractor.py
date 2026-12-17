@@ -10,6 +10,9 @@ from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.homeassistant.ragent_config_entry import RAGentConfigEntry
 from custom_components.ha_ragent.src.const import HOME_ASSISTANT_SCRIPT_DOMAIN as SCRIPT_DOMAIN
 
+from ...models.embedding.device_embedding import DeviceEmbedding
+from .indexing import refresh
+
 _logger = BaseLogger(__name__)
 
 class DeviceExtractor:
@@ -129,51 +132,14 @@ class DeviceExtractor:
         
         return devices
     
-    async def async_embed_exposed_devices(self, subentry_id: str) -> None:
-        total_embedded_devices = 0
-        try:
-            _logger.log_string(logging.DEBUG, "Device embedding function starting, checking for subentries")
-            if not hasattr(self._entry, "subentries") or not self._entry.subentries:
-                _logger.log_string(logging.DEBUG, "No subentries found in config entry! Cannot embed devices.")
-                return
 
-            subentry = self._entry.subentries.get(subentry_id)
-            if not subentry:
-                _logger.log_string(logging.DEBUG, "No matching subentries found for device embedding.")
-                return
+    async def _discover(self, _subentry) -> list[Device]:
+        entities = [
+            entity_id for entity_id in self._hass.states.async_entity_ids()
+            if entity_id.partition(".")[0] != SCRIPT_DOMAIN
+            and async_should_expose(self._hass, "conversation", entity_id)
+        ]
+        return await self._async_get_embeddable_devices(entities) if entities else []
 
-            all_entities = list(self._hass.states.async_entity_ids())
-            exposed_entities = [entity_id for entity_id in all_entities if async_should_expose(self._hass, "conversation", entity_id)]
-            entities_to_embed = [entity_id for entity_id in exposed_entities if entity_id.partition(".")[0] != SCRIPT_DOMAIN]
-            _logger.log_string(logging.DEBUG, f"Device embedding starting: {len(all_entities)} total entities, "f"{len(exposed_entities)} exposed to conversation, "f"{len(entities_to_embed)} without script entities.")
-
-            try:
-                collection_name = f"devices_{subentry_id}"
-                device_list = await self._async_get_embeddable_devices(entities_to_embed) if entities_to_embed else []
-                if not device_list:
-                    await self._entry.vector_db_backend.async_cleanup_collection(dict(subentry.data), collection_name)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, [])
-                    _logger.log_string(logging.INFO, f"Cleared device embeddings for empty subentry {subentry_id}")
-                    return
-                device_embeddings = await self._entry.embedder_backend.async_embed_object(
-                    dict(subentry.data), device_list,
-                    getattr(self._entry, "translations", None),
-                )
-
-                if device_embeddings:
-                    _logger.log_string(logging.DEBUG, f"Saving {len(device_embeddings)} device embeddings to collection {collection_name}.")
-                    await self._entry.vector_db_backend.async_replace_collection(dict(subentry.data), collection_name, device_embeddings)
-                    self._entry.vector_db_backend.cache_collection_objects(collection_name, device_list)
-                    total_embedded_devices += len(device_embeddings)
-                else:
-                    _logger.log_string(logging.WARNING, f"No devices to embed for subentry {subentry_id}")
-            except Exception as err:
-                _logger.log_string(logging.ERROR, f"Error in background embedding job for subentry {subentry_id}: {err}")
-        except Exception as err:
-            _logger.log_string(logging.ERROR, f"Error in tool embedding job: {err}")
-        finally:
-            if _logger.is_enabled_for(logging.DEBUG):
-                _logger.log_string(logging.DEBUG, f"Device embedding function finished with {total_embedded_devices} embedded devices.")
-            else:
-                _logger.log_string(logging.INFO, f"Finished embedding {total_embedded_devices} devices.")
-
+    async def async_embed_exposed_devices(self, subentry_id: str, *, force: bool = False) -> None:
+        await refresh(self._entry, subentry_id, DeviceEmbedding, self._discover, force)
