@@ -30,7 +30,7 @@ OpenAI-compatible backends have been tested only with **llama.cpp** and **Strata
 
 ## Installation
 
-### Marketplace (recommended)
+### Marketplace
 
 Install HA-RAGent through the Home Assistant marketplace and restart Home Assistant.
 
@@ -180,8 +180,14 @@ The default State Prompt uses compact JSON records. Empty fields are omitted. Ex
 Within the device or memory loop, pass a dictionary to `to_prompt_dict()`. Keys are class field names and values are the names used in the prompt. It returns compact JSON text directly:
 
 ```jinja
-{{ device.to_prompt_dict({'id': 'name', 'friendly_name': 'friendly_name', 'state': 'state', 'attributes': 'attributes'}) }}
-{{ memory.to_prompt_dict({'id': 'memory_id', 'content': 'content', 'created_at': 'created_at'}) }}
+{{ device.to_prompt_dict({
+    'id': 'name', 'friendly_name': 'label', 'aliases': 'aliases',
+    'device_class': 'class',
+    'floor_name': 'floor', 'area_name': 'area', 'state': 'state',
+    'unit_of_measurement': 'unit',
+    'current_temperature': 'current_temperature', 'setpoint': 'setpoint'
+}) }}
+{{ memory.to_prompt_dict({'id': 'memory_id', 'content': 'content'}) }}
 ```
 
 Only mapped fields are included. Empty fields and nested null values are omitted. The default mapping uses `name` for device IDs and `memory_id` for memory IDs.
@@ -190,7 +196,7 @@ Only mapped fields are included. Empty fields and nested null values are omitted
 
 | Variable | Description |
 | --- | --- |
-| `device_list` | Retrieved devices whose entities still exist. Fields: `id`, `friendly_name`, `aliases`, `domain`, `device_class`, `device_labels`, `services`, `area_name`, `floor_name`, `area_aliases`, `floor_aliases`, `state`, `attributes` and `unit_of_measurement`. |
+| `device_list` | Retrieved devices whose entities still exist. Fields: `id`, `friendly_name`, `aliases`, `domain`, `device_class`, `device_labels`, `services`, `area_name`, `floor_name`, `area_aliases`, `floor_aliases`, `state`, `attributes`, `unit_of_measurement`, `current_temperature` and `setpoint`. |
 | `memory_list` | Retrieved saved facts. Fields: `id`, `content`, `created_at` and `retrieval_count`. |
 | `area_list` | Distinct area names from retrieved devices. Does not include every Home Assistant area. |
 | `area_name` | Area of the device that started the conversation or `None`. |
