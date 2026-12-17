@@ -28,7 +28,7 @@ def test_tool_serialization_is_stable_when_retrieval_ranking_changes():
     assert first[-1] == tools[0].to_tool_dict()
 
 
-def test_ollama_call_history_survives_templates_that_prefer_assistant_text():
+def test_ollama_preserves_assistant_text_and_tool_calls():
     backend = OllamaLlmBackend(SimpleNamespace(), {})
     functions = [{"name": "Custom", "arguments": {"name": name}} for name in ("alpha", "beta")]
     history = [
@@ -41,7 +41,7 @@ def test_ollama_call_history_survives_templates_that_prefer_assistant_text():
     ]
     original = deepcopy(history)
     prepared = backend.format_messages_for_backend(history)
-    assert prepared[0]["content"] == ""
+    assert prepared[0]["content"] == "Checking both."
     assert [call["function"] for call in prepared[0]["tool_calls"]] == functions
     assert [json.loads(item["content"])["value"] for item in prepared[1:3]] == [1, 2]
     assert prepared[-1] == history[-1]

@@ -177,6 +177,7 @@ async def test_startup_embedding_persists_more_than_zero_tools(monkeypatch) -> N
             )
         ),
         vector_db_backend=SimpleNamespace(
+            index_locks={}, async_list_objects=AsyncMock(return_value=[]),
             async_replace_collection=AsyncMock(),
             cache_collection_objects=lambda _name, _objects: None,
         ),
@@ -196,7 +197,7 @@ async def test_startup_embedding_persists_more_than_zero_tools(monkeypatch) -> N
 
 @_run_async
 async def test_tool_refresh_keeps_previous_collection_when_discovery_fails(monkeypatch) -> None:
-    backend = SimpleNamespace(async_cleanup_collection=AsyncMock(), async_replace_collection=AsyncMock())
+    backend = SimpleNamespace(index_locks={}, async_cleanup_collection=AsyncMock(), async_replace_collection=AsyncMock())
     entry = SimpleNamespace(subentries={"sub": _subentry()}, vector_db_backend=backend)
     extractor = ToolExtractor(SimpleNamespace(), entry)
     monkeypatch.setattr(extractor, "_async_get_embeddable_tools", AsyncMock(side_effect=RuntimeError("API unavailable")))
@@ -384,3 +385,29 @@ async def test_invalid_parameter_schema_skips_only_affected_tool(monkeypatch) ->
 
     assert [tool.name for tool in tools] == ["Valid"]
     assert tools[0].parameters == api.tools[1].parameters
+
+@_run_async
+async def test_incremental_tool_index_skips_unchanged_and_removes_obsolete(monkeypatch):
+    db = SimpleNamespace(
+        index_locks={}, async_list_objects=AsyncMock(return_value=[]), async_replace_collection=AsyncMock(),
+        async_delete_objects=AsyncMock(), async_upsert_objects=AsyncMock(),
+        cache_collection_objects=lambda *_: None,
+    )
+    embed = AsyncMock(side_effect=lambda config, tools, translations: [LlmToolEmbedding(t, [1.]) for t in tools])
+    entry = SimpleNamespace(subentries={"sub": _subentry()}, vector_db_backend=db,
+                            embedder_backend=SimpleNamespace(async_embed_object=embed))
+    extractor = ToolExtractor(SimpleNamespace(), entry)
+    corpus = [LlmTool("A", "On"), LlmTool("B", "Off"), LlmTool("C", "Pause")]
+    monkeypatch.setattr(extractor, "_async_get_embeddable_tools", AsyncMock(side_effect=lambda _: deepcopy(corpus)))
+    await extractor.async_embed_exposed_tools("sub")
+    db.async_list_objects.return_value = [LlmTool.from_dict(r.to_dict()) for r in db.async_replace_collection.await_args.args[2]]
+    await extractor.async_embed_exposed_tools("sub")
+    assert embed.await_count == 1
+    corpus.pop()
+    corpus[1].description = "Stop"
+    await extractor.async_embed_exposed_tools("sub")
+    assert [t.name for t in embed.await_args.args[1]] == ["B"]
+    assert db.async_delete_objects.await_args.args[-1] == ["C"]
+    db.async_upsert_objects.assert_awaited_once()
+    await extractor.async_embed_exposed_tools("sub", force=True)
+    assert len(embed.await_args.args[1]) == 2

@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+from itertools import batched
 
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers.translation import async_get_translations
@@ -107,19 +109,23 @@ async def translate(entry, config, items):
         f"Each value must be an object with {fields}. Use arrays of strings for aliases and examples."
     )
     settings = {**config, CONF_TEMPERATURE: 0.1, CONF_ENABLE_MODEL_THINKING: False}
-    missing = [item for item in items if not _complete(item)]
-    for start in range(0, len(missing), TRANSLATION_BATCH_SIZE):
-        batch = missing[start:start + TRANSLATION_BATCH_SIZE]
+    backend = entry.llm_backend
+    # Tool and device discovery run concurrently and share the same model.
+    if not hasattr(backend, "translation_lock"):
+        backend.translation_lock = asyncio.Lock()
+    missing = (item for item in items if not _complete(item))
+    for batch in batched(missing, TRANSLATION_BATCH_SIZE):
         pending = {item.index_id: item for item in batch}
         for _ in range(TRANSLATION_ATTEMPTS):
             payload = {key: _source(item) for key, item in pending.items()}
             messages = [
                 {"role": "system", "content": instruction},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},
             ]
             try:
-                stream = entry.llm_backend.async_send_chat_request(settings, messages, [], json_mode=True)
-                output = "".join([chunk async for chunk in stream if isinstance(chunk, str)])
+                async with backend.translation_lock:
+                    stream = backend.async_send_chat_request(settings, messages, [], json_mode=True)
+                    output = "".join([chunk async for chunk in stream if isinstance(chunk, str)])
                 results = json.loads(output)
                 if not isinstance(results, dict):
                     continue

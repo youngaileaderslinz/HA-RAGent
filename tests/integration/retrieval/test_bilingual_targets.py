@@ -1,13 +1,29 @@
 """Exercise multilingual target selection through the full retrieval pipeline."""
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from custom_components.ha_ragent.src.homeassistant.helpers.conversation_retriever import ConversationRetriever
 from custom_components.ha_ragent.src.models.embedding.device import Device
 from custom_components.ha_ragent.src.models.retrieval.continuity_context import ContinuityContext
 from custom_components.ha_ragent.src.models.retrieval.target_group import TargetGroup
-from tests.integration.retrieval.automatic import retrieve
+
+
+def retrieve(query, devices, continuity=None, minimum=1, maximum=4, predicate=None, method="automatic"):
+    backend = SimpleNamespace(
+        async_get_lexical_objects=AsyncMock(return_value=devices),
+        async_retrieve_scored_objects=AsyncMock(return_value=[]),
+    )
+    entry = SimpleNamespace(options={}, vector_db_backend=backend)
+    retriever = ConversationRetriever(None, entry, "entry", "agent", SimpleNamespace(data={}, title="Test"))
+    selected = asyncio.run(retriever.async_retrieve_devices(
+        [1.0, 0.0], query, minimum=minimum, maximum=maximum,
+        continuity=continuity or ContinuityContext(), retrieval_method=method, predicate=predicate,
+    ))
+    return retriever, selected
 
 
 @pytest.mark.parametrize("query", [
@@ -191,3 +207,23 @@ def test_independent_service_and_measurement_in_different_rooms():
                    services=["cover.open_cover"])
     _, selected = retrieve("Humidity in Office and open cover in Kitchen", [kitchen, office, cover])
     assert {d.id for d in selected} == {office.id, cover.id}
+
+
+def test_generated_name_uses_translated_room_and_floor_without_overriding_registered_aliases():
+    first = Device("light.a", "Desk Lamp", "Office", "Ground",
+                   translation={"name": "Schreibtischlampe", "area": "Büro", "floor": "Erdgeschoss"})
+    other = Device("light.b", "Desk Lamp", "Study", "Upper",
+                   translation={"name": "Schreibtischlampe", "area": "Büro", "floor": "Obergeschoss"})
+    _, selected = retrieve("Schreibtischlampe im Büro im Obergeschoss", [first, other], maximum=1)
+    assert selected == [other]
+    other.aliases = ["Schreibtischlampe"]
+    _, selected = retrieve("Schreibtischlampe", [first, other], maximum=1)
+    assert selected == [other]
+
+
+@pytest.mark.parametrize("method", ["automatic", "lexical"])
+def test_registered_alias_wins_over_generated_name_inside_command(method):
+    generated = Device("light.a", "Lamp", "", "", translation={"name": "Lampe"})
+    registered = Device("light.b", "Lamp", "", "", aliases=["Lampe"])
+    _, selected = retrieve("Schalte Lampe ein", [generated, registered], maximum=1, method=method)
+    assert selected == [registered]

@@ -366,6 +366,21 @@ async def _async_test_object_round_trips(
         ), key=lambda item: item.id
     ) == sorted([device, second_device], key=lambda item: item.id)
 
+    # Migrating a legacy catalog must produce stable IDs for future edits.
+    tool.source_hash = "original"
+    tool.translation = {"action": "einschalten", "aliases": ["mach an"]}
+    await backend.async_replace_collection(
+        config, tool_collection, [LlmToolEmbedding(tool, [0., 1., 0.])], id_field="name",
+    )
+    tool.source_hash = "updated"
+    tool.translation_pending = True
+    await backend.async_upsert_objects(
+        config, tool_collection, "name", [LlmToolEmbedding(tool, [1., 0., 0.])],
+    )
+    assert await backend.async_list_objects(LlmToolEmbedding, config, tool_collection) == [tool]
+    await backend.async_delete_objects(config, tool_collection, "name", [tool.name])
+    assert await backend.async_list_objects(LlmToolEmbedding, config, tool_collection) == []
+
     await backend.async_reset_collection(
         config, device_collection, EMBEDDING_DIMENSION
     )
