@@ -30,15 +30,11 @@ OpenAI-compatible backends have been tested only with **llama.cpp** and **Strata
 
 ## Installation
 
-### HACS (recommended)
+### Marketplace (recommended)
 
-Install HA-RAGent through HACS and restart Home Assistant.
+Install HA-RAGent through the Home Assistant marketplace and restart Home Assistant.
 
-[![Open HA-RAGent in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=youngaileaderslinz&repository=HA-RAGent)
-
-### Manual
-
-Download [HA-RAGent.zip](https://github.com/youngaileaderslinz/HA-RAGent/archive/refs/heads/main.zip). Copy the archive's `custom_components/ha_ragent` folder into your Home Assistant `config/custom_components` directory and restart Home Assistant.
+[![Open HA-RAGent in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=youngaileaderslinz&repository=HA-RAGent)
 
 ## Configuration
 
